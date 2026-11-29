@@ -73,3 +73,17 @@ Actions 的 Firmware configuration plan 工作流在工作流进入默认分支�
 
 
 2026-11-28：首轮 nRF52840 矩阵在 DFU 打包阶段缺少 `adafruit-nrfutil`，见 [CI](https://github.com/doa2011/epaper-photo-frame/actions/runs/46142082395)。修复固定 Python 3.11 与 adafruit-nrfutil 0.5.3.post16，待 CI 验证；尚无实机结果。
+
+## 2026-11-29 编译证据复核
+
+基准 `a0d3bfd`：DFU 工具依赖修复后，三个 nRF52840 DK 屏幕诊断目标均编译成功（[CI](https://github.com/doa2011/epaper-photo-frame/actions/runs/46145593692)）。实际 jobs 日志记录如下：
+
+| 屏幕 | 程序空间 B | 静态 RAM B | 状态 |
+|---|---:|---:|---|
+| GDEM0397F81 | 67044 | 10684 | 诊断编译通过 |
+| GDEY116F51 | 67044 | 11004 | 诊断编译通过 |
+| GDEM0213B74 | 67692 | 9204 | 诊断编译通过 |
+
+三个上传产物仅为约 803–804 B 的编译证据压缩包，不是可刷写固件。GDEM0397F81 的 96000 B 完整帧若另行常驻 RAM，按诊断日志的剩余 226884 B 估算尚余 130884 B，未计 BLE 栈、线程及运行时开销，不代表正式固件内存验证。下一步需确认许可证、链接地址、板卡引脚和实际固件产物，再进行外供电色条测试。
+
+同一基准 [Python CI](https://github.com/doa2011/epaper-photo-frame/actions/runs/46145593681) 3.11/3.12 各 41 项通过，[配置 CI](https://github.com/doa2011/epaper-photo-frame/actions/runs/46145593682) 13 项通过，[Docker CI](https://github.com/doa2011/epaper-photo-frame/actions/runs/46145593703) smoke job 通过。未进行实机、BLE/NFC 或 DSM7 实际部署验收。
