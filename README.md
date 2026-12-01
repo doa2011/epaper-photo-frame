@@ -13,31 +13,36 @@
 
 | 主控/板卡 | 屏幕/驱动 | 当前状态 | 备注 |
 |---|---|---|---|
-| nRF52840（优先） | GDEM0397F81 800×480 / SSD2677 / 四色 | 候选设计 | 已整理三 PCB Qi+超级电容电源方案；尚未打板/实机验证 |
+| nRF52840 mini52840-V1.0（优先） | GDEM0397F81 800×480 / SSD2677 / 四色 | 候选设计 | 已复核模块 U19/U9 14 针网络；三 PCB 尚未完成 PCB layout/DRC |
 | TLSR8359 | JD79665 + GD25Q16E（板照推测） | 用户提供型号/待核实 | FPC、GPIO、Flash 布局、颜色映射待实证 |
 | ESP32 系列 | 多型号 SPI EPD | 候选平台 | 后续按 panel profile 接入 |
 | EFR32 / CH592 / DA14531 等 | 待匹配 | 研究候选 | 不视为已支持主控 |
 
 ### nRF52840 首选路线
 
-当前 Rev.A 插接式主控已按用户提供的 mini52840-V1.0 原理图收敛：nRF52840-QIAA-R7、2×7/2.54mm 排针、板载 W25Q16JVUXIQ 2MiB QSPI Flash、USB-C、板载充电与 3.3V LDO。实际接口与候选 GPIO 分配见 [mini52840-V1.0 引脚审计](docs/hardware/mini52840-v1-pinmap.md)。Raytac MDBT50Q-1MV2 仅保留为未来可替换模组候选，不作为当前 Rev.A 插座定义。
+当前 Rev.A 插接式主控按用户提供的 mini52840-V1.0 原理图收敛：nRF52840-QIAA-R7、U19/U9 两组 1×7 / 2.54 mm 排针、板载 W25Q16JVUXIQ 2 MiB QSPI Flash、USB-C、板载充电与 3.3 V LDO。
+
+厂家 U19 的物理 pin 1 在最下方：U19-1=P1.11/TX，U19-2=P0.05/SCL，U19-3=P0.04/SDA，U19-4=P0.29，U19-5=P0.28，U19-6=P0.03，U19-7=P0.02。U9-1..7 为 VBUS、GND、3V3、P1.15/MOSI、P1.14/MISO、P1.13/SCK、P1.12/RX。详细证据见 [mini52840-V1.0 引脚审计](docs/hardware/mini52840-v1-pinmap.md)。
+
+nRF52840 High Voltage mode 下 GPIO 高电平由 SoC VDD/REGOUT0 决定，不可把模块外部 3V3 LDO 直接当作 GPIO 电压依据。REGOUT0 复位默认 1.8 V；接入 3.3 V 屏幕逻辑前必须配置并实测 SoC VDD。SWD VTref 必须接实际 SoC VDD。
 
 ### GDEM0397F81 + SSD2677
 
-- 目标面板：3.97 英寸、800×480、黑白/白/红/黄四色，24-pin、0.5mm FPC。
-- SSD2677 应按显示模组 COG/COF 驱动方案处理：JLC PCB 负责主控、FPC 和外部功率支持电路，不把 SSD2677 裸晶当作普通 QFN 器件直接贴装。
-- 用户提供的排线定义已整理到硬件设计文档；连接器接触面、Pin-1、VPP/VDDD 等供电细节仍须与该型号完整规格书及实物复核。
-- SSD2677 数据手册有特定 E Ink FPL 使用限制，打样/采购前需向屏幕供应商确认该面板的授权和兼容范围。
+- Good Display 已公布：3.97 英寸、800×480、四色黑/白/红/黄、SSD2677、24-pin 0.5 mm FPC、典型功耗 66 mW、全刷 21 s。
+- GxEPD2 有 GDEM0397F81 / SSD2677 驱动选择项。
+- 当前掌握的 24-pin 信号表来自另一块 SSD2677 驱动板，尚未证明等同于 GDEM0397F81 裸屏 FPC。FPC pin 1、接触面、VDDD/VPP/VGH/VGL/VCOM 等电源针脚必须以该屏正式规格书/实物复核。
+- SSD2677 相关外部功率电路不得在电源针脚未确认前投板。
 
-### Qi 底座 + 超级电容便携终端（已确认方向）
+### Rev.A 三板电源参数（用户已确认）
 
-- 底座：USB-C 5V/3A + 1S 21700 电池 + 5W Qi 发射；BQ25895 负责电池充电/OTG，TPS2121 在 USB 5V 与 OTG 5V 间自动切换。
-- 终端：5W Qi 接收 + LTC4041 + 2×2.7V 超级电容，不装锂电池。
-- 自动模式：入座轮播；脱座停止轮播，保留当前画面，并在超级电容能量允许时完成短时 BLE 收图/刷新。
-- 超级电容只定义为短时便携/刷新缓冲，不承诺数小时续航；需要长时间便携时再扩展锂电池终端版本。
+- 主控：普通 nRF52840 SuperMini / mini52840-V1.0，插接式；保留 SWD。
+- PCB-A：主控、屏幕 FPC、SSD2677 外部功率支持电路、传感/状态接口。
+- PCB-B：5 W Qi 接收 + LTC4041 + **单颗 10 F / 2.7 V 超级电容**；当前目标充电电压约 2.4 V，终端不装锂电池。
+- PCB-C：USB-C + **单节 18650 / 3500 mAh** + 5 W Qi 发射；自动底座/脱离模式。
+- 底座控制器必须由 BQ25895 SYS power-path rail 常供电，经独立 3.3 V regulator 上电；不能由需要 MCU 开启的 Qi TX 5 V MUX 输出反向供电。
+- BQ25895 的 PMID 是电池 OTG boost 输出；USB 5 V 与 PMID 通过 TPS2121 选择后给 Qi TX。USB-C 电流能力要检测，不能默认所有电源都支持 5 V/3 A。
 
-三块 PCB 的电源框图、候选芯片、LCSC 料号、FPC 映射、超级电容估算、状态机和制板前检查清单见：
-- [三 PCB Qi + 超级电容电源架构](docs/hardware/qi-supercap-3pcb-architecture.md)
+**注意：**较早的三板架构草稿曾写成 2×10 F 超级电容和 21700 电池；该配置与用户后来确认的 Rev.A 参数不一致，以本节的单颗 10 F + 18650/3500 mAh 为准。详细更正与 Gerber gate 见 [Rev.A 0.5 电气审查](docs/hardware/rev-a05-electrical-audit.md)。
 
 ## 软件架构
 
@@ -50,11 +55,12 @@
 ## 开发状态
 
 - 仓库初始化：已提交。
-- 本地图像转换原型：PR #1 开放中，未自动合并；最近 Docker smoke test 已通过。
-- 硬件架构文档：PR #2（草稿）开放中；仅文档和器件候选，尚无原理图/PCB。
-- mini52840-V1.0：已根据厂家原理图完成 14 针接口映射复核；GPIO 项目用途仍为候选，需实物导通/电平测试。
-- GDEM0397F81 / SSD2677：仅完成排线定义整理和候选接口分析，未编译面板固件、未驱动实物。
-- Qi + 超级电容：完成候选器件与三 PCB 架构文档，尚未完成原理图、PCB、热/功率测试。
+- 本地图像转换原型：PR #1 开放中，未自动合并；已有 Docker smoke test 通过记录。
+- 硬件架构文档：PR #2（草稿）开放中；只作为历史候选方案，需以 Rev.A 0.5 参数更正为准。
+- mini52840-V1.0：U19/U9 接口映射按厂家图核对；U19-2=SCL/P0.05、U19-3=SDA/P0.04。项目用途仍为候选，需实物导通/电平测试。
+- GDEM0397F81 / SSD2677：已核对官方基本规格，但 FPC pinout/接触方向/电源针脚未锁定，未驱动实物。
+- Qi + 超级电容：已完成电源级数据手册复核和容量初算；尚未完成可生产原理图、PCB、KiCad ERC/DRC。
+- **PCB-A/B/C 的 .kicad_pcb 尚未完成；当前没有生产 Gerber。**
 - NAS Docker、HA 集成及实机验证：按后续阶段推进。
 
 ## 开发原则
