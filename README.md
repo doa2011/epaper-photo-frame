@@ -20,7 +20,7 @@
 
 ### nRF52840 首选路线
 
-采用 Raytac MDBT50Q-1MV2 或同等级 nRF52840 模组作为首选主控候选。该模组具备 BLE、NFC-A Tag（可场唤醒）、SPI/I²C、USB 等外设；开发阶段建议用 nRF52840 DK 的板载 J-Link，量产 PCB 必须保留 SWDIO、SWDCLK、RESET、GND、VTref。
+当前 Rev.A 插接式主控已按用户提供的 mini52840-V1.0 原理图收敛：nRF52840-QIAA-R7、2×7/2.54mm 排针、板载 W25Q16JVUXIQ 2MiB QSPI Flash、USB-C、板载充电与 3.3V LDO。实际接口与候选 GPIO 分配见 [mini52840-V1.0 引脚审计](docs/hardware/mini52840-v1-pinmap.md)。Raytac MDBT50Q-1MV2 仅保留为未来可替换模组候选，不作为当前 Rev.A 插座定义。
 
 ### GDEM0397F81 + SSD2677
 
@@ -52,7 +52,8 @@
 - 仓库初始化：已提交。
 - 本地图像转换原型：PR #1 开放中，未自动合并；最近 Docker smoke test 已通过。
 - 硬件架构文档：PR #2（草稿）开放中；仅文档和器件候选，尚无原理图/PCB。
-- GDEM0397F81 / SSD2677：仅完成资料整理和候选接口分析，未编译面板固件、未驱动实物。
+- mini52840-V1.0：已根据厂家原理图完成 14 针接口映射复核；GPIO 项目用途仍为候选，需实物导通/电平测试。
+- GDEM0397F81 / SSD2677：仅完成排线定义整理和候选接口分析，未编译面板固件、未驱动实物。
 - Qi + 超级电容：完成候选器件与三 PCB 架构文档，尚未完成原理图、PCB、热/功率测试。
 - NAS Docker、HA 集成及实机验证：按后续阶段推进。
 
