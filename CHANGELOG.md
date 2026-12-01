@@ -1,22 +1,22 @@
 # Changelog / 研发记录
 
-## 2026-11-28 — 5W Qi 底座与超级电容终端电源架构
+## 2026-12-01 — Rev.A 0.5 电气审查与 pinmap 更正
 
-- 新增三 PCB 分工：PCB-A nRF52840 + GDEM0397F81/SSD2677；PCB-B BQ51013B + LTC4041 + 超级电容；PCB-C USB-C + 1S 21700 + BQ25895 + TPS2121 + Qi TX。
-- 终端不装锂电池，超级电容定义为脱座短时 BLE 收图/一次刷新缓冲，不承诺数小时便携。
-- 保留 nRF52840 SWDIO/SWDCLK/RESET/GND/VTref。
-- 整理 GDEM0397F81 的 24-pin FPC 初步网络映射、4-wire SPI、BUSY_N/RST_N、VPP 风险和连接器方向待确认事项。
-- 新增候选 LCSC 料号：BQ51013BRHLR C55663、LTC4041EUFD C3151895、BQ25895RTWR C80200、TUSB320IRWBR C80170、TPS2121RUXR C485916、STM32C011F6P6TR C7021404、AP63203WU-7 C780769、MBR0530T1G C82046、FH12-24S-0.5SH(55) C202112。
-- 修正底座电源拓扑：USB 5V 与 BQ25895 OTG 5V 通过 TPS2121 选择；BQ25895 PMID 仅作为 OTG 备用输入，不直接当作充电模式下的外部负载电源。
-- 资料来源：Good Display GDEM0397F81 产品页与规格下载页、Solomon SSD2677 Rev 1.0、TI/ADI 数据手册、Microchip 5W Qi A11 参考设计、LCSC 器件目录。
-- PR：[Document 5W Qi dock and supercapacitor portable power architecture](https://github.com/doa2011/epaper-photo-frame/pull/2)（草稿，未合并）。
-- 文档：[三 PCB 电源架构](docs/hardware/qi-supercap-3pcb-architecture.md)。
-- README：[项目入口](README.md)。
+- 放大复核用户上传的 mini52840-V1.0 厂家原理图 U19：pin 1 在底部；U19-2=P0.05/SCL，U19-3=P0.04/SDA。修正 PR #3 早期文档的 I²C 两针对调问题。
+- U9 映射保持：1=VBUS、2=GND、3=3V3 LDO、4=P1.15/MOSI、5=P1.14/MISO、6=P1.13/SCK、7=P1.12/RX。
+- 重新审计 Rev.A 0.4 ZIP：包含 3 份 .kicad_sch，但无 .kicad_pcb；3 份 .kicad_pro 是空 JSON。此前结构自检不等于 KiCad ERC/DRC，当前没有生产 Gerber。
+- AP63203WU-7 引脚编号经 Diodes 官方 DS41326 Rev.3-2 复核：1=FB、2=EN、3=VIN、4=GND、5=SW、6=BST；Rev.A 0.4 这组编号本身正确，撤销此前误疑。
+- LTC4041EUFD 引脚顺序与 ADI 数据手册一致；C_SYS 必须至少 100 µF 有效容量，原 C2 无 footprint，必须选具体器件和封装。
+- 纠正 PCB-C 冷启动电源环路：dock MCU 应从 BQ25895 SYS 经 3.3 V regulator 常供电；PMID 只作为 OTG 5 V 源，和 USB 5 V 经 TPS2121 选择后供 Qi TX。
+- 按用户已确认 Rev.A 参数统一：终端单颗 10 F / 2.7 V 超级电容；底座单节 18650 / 3500 mAh。此前 2×10 F / 21700 方案仅为旧候选，不再作为当前 Rev.A。
+- 新增 10 F 超级电容能量/续航初算脚本和 4 项单元测试，全部通过。
+- Good Display 官方页确认 GDEM0397F81：800×480、SSD2677、四色、24-pin/0.5 mm FPC、典型 66 mW、全刷 21 s；FPC 逐脚仍待正式规格书/实物确认。
 
 ### 验证状态
 
-- 软件 CI：既有 PR #1 的 Docker smoke job 运行成功（[Actions run 46145593703](https://github.com/doa2011/epaper-photo-frame/actions/runs/46145593703)）；包括 Compose/build、health、API/容器限制和真实照片转换步骤。
-- 本次 PR #2：仅文档/README/研发记录变更，草稿 PR 未触发 CI。
-- 电源拓扑：完成数据手册级方案核对，尚未画完整原理图、未做 SPICE/实测。
-- GDEM0397F81/SSD2677：有厂家规格页和用户排线定义，尚未制作驱动板或实机刷新。
-- Qi 接收/发射、超级电容容量、FOD、热设计：全部待样机验证。
+- 本地 Python power budget tests：4/4 passed。
+- KiCad CLI：当前运行环境未安装；apt 仓库更新超时，未能执行 KiCad 原生 ERC/DRC。
+- PCB layout：尚未生成真实 .kicad_pcb。
+- Gerber/Drill：未生成。
+- 实机、Qi 5 W 热/功率、超级电容 ESR/峰值电流、屏幕刷新：均未验证。
+- 本轮仍为工程审查，不是可投板版本。
