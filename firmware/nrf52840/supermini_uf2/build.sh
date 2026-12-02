@@ -19,9 +19,9 @@ import sys, zipfile
 with zipfile.ZipFile(sys.argv[1]) as z:
     names=set(z.namelist())
     assert "manifest.json" in names, names
-    assert "application.dat" in names, names
-    assert "application.bin" in names, names
-    print("PASS BLE DFU package contains manifest, application.dat and application.bin")
+    assert sum(n.endswith(".dat") for n in names) == 1, names
+    assert sum(n.endswith(".bin") for n in names) == 1, names
+    print("PASS BLE DFU package contains manifest, one init-packet .dat and one application .bin")
 PY
 llvm-size -A "$name.elf" > "$name.size.txt"
 llvm-readelf -h -l "$name.elf" > "$name.elf.txt"

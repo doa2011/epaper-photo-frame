@@ -104,3 +104,6 @@ Actions 的 Firmware configuration plan 工作流在工作流进入默认分支�
 ### V0.4 BLE DFU 包
 
 已在匹配的 S140 7.3.0 应用 HEX 上生成 BLE DFU ZIP（dev-type 0x0052 / sd-req 0x0123），与 USB UF2 分开提供。通过 P0.29 + RESET 请求原厂 Bootloader BLE OTA。此为 Bootloader 级应用升级，不等于应用内 BLE 传图；实机 OTA 仍待验证。详见 [SuperMini V0.4 使用说明](firmware/nrf52840/supermini_uf2/README.md)。
+
+
+V0.4 首轮 CI 中 DFU ZIP 结构测试误判了 Adafruit nrfutil 的文件命名（固件名.bin/.dat，而非 application.bin/.dat）；已修正检查，不涉及固件或 DFU 参数变更。

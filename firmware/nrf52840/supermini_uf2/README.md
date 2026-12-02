@@ -50,7 +50,7 @@ S140 7.3.0 的 Nordic 参考内存布局为 FLASH 起始 156 KiB（0x27000），
 
 ## BLE DFU（调用原厂 Bootloader）
 
-本版本除 USB UF2 外，CI 还生成 BLE DFU ZIP：`supermini_s140_7_3_0_ble_dfu.zip`。包内 application.bin / application.dat / manifest.json，使用 `dev-type=0x0052`、`sd-req=0x0123`，仅升级应用区。
+本版本除 USB UF2 外，CI 还生成 BLE DFU ZIP：`supermini_s140_7_3_0_ble_dfu.zip`。包内 manifest.json、以固件名命名的 .bin 应用镜像和 .dat init packet，使用 `dev-type=0x0052`、`sd-req=0x0123`，仅升级应用区。
 
 进入 BLE DFU：
 1. 暂不接屏，P0.29 接 GND。

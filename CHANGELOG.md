@@ -20,3 +20,9 @@
 - CI 检查 UF2 往返、DFU ZIP manifest/application.dat/application.bin 结构和 SHA256。
 - BLE OTA 实机连接与升级仍待用户验收；应用层 BLE 照片传输尚未开发。
 - 不覆盖 Bootloader、SoftDevice、MBR、UICR；原始 CURRENT.zip 不入库。
+
+
+## 2026-12-02 BLE DFU ZIP CI 检查修正
+
+- 首轮包生成成功，但结构测试误将包内文件名写死为 application.bin/application.dat；实际 Adafruit nrfutil 以固件名命名文件。
+- 修正为校验唯一 .bin / .dat 和 manifest.json；不改变 DFU 包内容。
