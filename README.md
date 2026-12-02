@@ -89,6 +89,13 @@ Actions 的 Firmware configuration plan 工作流在工作流进入默认分支�
 同一基准 [Python CI](https://github.com/doa2011/epaper-photo-frame/actions/runs/46145593681) 3.11/3.12 各 41 项通过，[配置 CI](https://github.com/doa2011/epaper-photo-frame/actions/runs/46145593682) 13 项通过，[Docker CI](https://github.com/doa2011/epaper-photo-frame/actions/runs/46145593703) smoke job 通过。未进行实机、BLE/NFC 或 DSM7 实际部署验收。
 
 
-## 2026-12-02 SuperMini USB 实验诊断 V0.2
+## 2026-12-02 SuperMini USB 实验诊断
 
-独立 [SuperMini UF2 诊断](firmware/nrf52840/supermini_uf2/README.md) 目标，GDEM0397F81 + 外供电，S140 v6/v7 分别链接 0x26000/0x27000；本地 ARM 编译、3 项色条/错误模拟和 2 项 UF2 回读校验通过。原厂 Bootloader 未确认，实机待验收。P0.29 开机长按请求兼容 Bootloader BLE DFU；仅入口、无正常应用 BLE 协议栈或升级包、未完成 OTA。原 DK 诊断及 NAS/HA 计划保留。CI 结果以 Actions 为准。
+首版 V0.2 曾同时输出 S140 v6/v7 两种候选地址。用户随后提供原厂 CURRENT.zip，确认实际硬件为 XIAO nRF52840 Sense + UF2 Bootloader 0.6.1 + S140 7.3.0。V0.2 的 0x26000 文件不适用，已由 V0.3 仅保留 0x27000 的 S140 7.3.0 应用替代。详见 [原厂环境核验及 V0.3 说明](firmware/nrf52840/supermini_uf2/README.md)。
+
+### V0.3 原厂环境与编译边界
+
+- 原厂 `CURRENT.zip` 已确认 Bootloader 0.6.1 / S140 7.3.0 / Sense Board-ID。
+- 仅构建 `APP_BASE=0x27000`，RAM 从 `0x20007C00` 起；UF2 使用 board-app ID `0x28860045`。
+- 原导出镜像显示 SoftDevice 已存在，应用区擦除态；不重刷 Bootloader/SoftDevice/MBR/UICR。
+- GPREGRET 0xA8 BLE DFU 请求入口仍需实机验证。

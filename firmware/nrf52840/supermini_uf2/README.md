@@ -1,9 +1,78 @@
-# SuperMini + GDEM0397F81 UF2 诊断 V0.2
+# XIAO nRF52840 Sense + GDEM0397F81 USB/DFU 诊断 V0.3
 
-实验固件，未实机验证。先不接屏，USB 连电脑双击 RESET，确认 INFO_UF2.TXT 显示 nRF52840、Adafruit 兼容 Bootloader 和 SoftDevice 版本，再只复制对应 UF2：S140 v6 = 0x26000；S140 v7 = 0x27000。未知版本停止。保留 CURRENT.UF2（如有，仅应用），完整备份需 SWD。不要更新 Bootloader、SoftDevice 或 UICR。本应用没有 USB CDC，启动后无 COM 属预期。
+## 已确认的原厂启动环境
 
-接线：P1.15 MOSI，P1.13 SCK，P1.12 CS，P1.14 DC，P0.03 RST，P0.02 BUSY，驱动板独立 3.3V 并共地。确认实际 GPIO 电平、驱动板额定输入和排线方向。P1.11 TX 对接 3.3V USB-UART RX，9600 8N1。正常启动 P0.29 悬空，READY 后短接 GND 约 0.2 秒触发一次四色全刷。E1/E2/E3/E4 为复位、开电源、刷新、关电源异常。
+依据用户上传的原厂 U 盘导出文件 `CURRENT.zip`：
 
-BLE DFU 入口：不接屏，P0.29 接 GND 后按一次 RESET，保持约 5 秒后松开。应用 GPREGRET=0xA8 后请求系统复位，由兼容 Bootloader 执行 BLE OTA。上游 0.6.0 / 0.9.2 已查源码，但原厂 Bootloader 支持情况未知；仅扫描 DFU 服务，不上传未知升级包。双击 RESET 返回 USB。无普通应用 BLE 栈、自动 OTA 或签名校验，不提供 DFU ZIP。UF2 不是 BLE DFU ZIP。仅实验用。
+- Model: Seeed XIAO nRF52840
+- Board-ID: Seeed_XIAO_nRF52840_Sense（Sense 版本）
+- UF2 Bootloader 0.6.1
+- SoftDevice: S140 7.3.0
+- TinyUSB 0.10.1-293
+- 日期：2026-09-18
+- `CURRENT.UF2` SHA256：`4243734b83b00bfb822a568eb0a35d5416f85bb83b91103022e4818cea5f814a`（1,908,736 B）
 
-构建：安装 clang、lld、llvm、cc、Python 3 后在本目录运行 bash build.sh。生成 out 中 UF2、ELF、HEX、BIN、MAP、SHA256SUMS、test.log。UF2 仅应用区，Bootloader 可能按其实现擦除应用区或更新设置页。模拟测试及 UF2 布局本地通过，实机、BLE 升级尚未验收。源代码 GPL-3.0-or-later；参照 GxEPD2 1.6.7 https://github.com/ZinggJM/GxEPD2/tree/1.6.7 ；OTA 入口参考 https://github.com/adafruit/Adafruit_nRF52_Bootloader/blob/0.6.0/src/main.c 和 https://github.com/adafruit/Adafruit_nRF52_Bootloader/blob/0.9.2/src/main.c 。
+对 CURRENT.UF2 的结构解析：3728 个 UF2 块，地址覆盖 `0x1000..0xE9FFF`；SoftDevice 区域有数据，应用起始地址 `0x27000` 之后至导出区末端均为 `0xFF`。它不是 Bootloader 本体备份，也不包含 MBR/UICR/Bootloader/settings 的完整恢复信息。请保存原始文件，不要把 CURRENT.UF2 当作待安装应用固件复制回去。
+
+## 唯一匹配的固件
+
+**本版本只为 S140 7.3.0 构建，应用起始地址 0x27000。不要使用旧 V0.2 artifact 中的 `supermini_s140v6.uf2`（0x26000），它不适用于这块板。**
+
+S140 7.3.0 的 Nordic 参考内存布局为 FLASH 起始 156 KiB（0x27000），RAM 起始 31 KiB（0x20007C00）。应用 UF2 使用 Seeed XIAO Sense 专属 board-app ID `0x28860045`（USB VID:PID 0x2886:0x0045），与用户导出的 CURRENT.UF2 头部一致；Adafruit Bootloader 同时也支持通用 nRF52840 UF2 family `0xADA52840`。它只写应用区，不携带 SoftDevice、MBR 或 Bootloader。
+
+## USB 首次烧录
+
+1. 先不连接墨水屏，USB 接电脑。
+2. 快速双击 RESET，确认出现 `XIAO-SENSE`（或相应 UF2 盘）。
+3. 再确认 `INFO_UF2.TXT` 仍显示 Bootloader 0.6.1、S140 7.3.0。
+4. 只复制 `supermini_s140_7_3_0.uf2`。
+5. 等待盘符消失/设备重启，不要拔线中断。
+
+不要刷入旧的 S140 v6 文件；不要覆盖 SoftDevice、Bootloader、MBR 或 UICR。原厂 `CURRENT.UF2` 只作为现状记录保留。
+
+## GDEM0397F81 接线
+
+先确认驱动板供电输入范围和 FPC 方向。屏幕驱动板必须独立稳定供电，逻辑电平为 3.3 V，并与 XIAO 共地。不可把屏幕高压电源接到 XIAO GPIO。
+
+| GDEM0397F81 驱动板信号 | XIAO nRF52840 Sense |
+|---|---|
+| MOSI / DIN | P1.15 |
+| SCK / CLK | P1.13 |
+| CS | P1.12 |
+| DC | P1.14 |
+| RST | P0.03 |
+| BUSY | P0.02 |
+| 诊断触发 | P0.29（平时上拉，短接 GND） |
+| 诊断 UART TX | P1.11 → USB-UART RX（3.3 V，9600 8N1） |
+| GND | GND |
+
+首次只接 XIAO + USB 确认能正常启动。确认电源板/屏幕接口后再接屏。正常启动后 P0.29 悬空，UART 输出 READY；将 P0.29 短接 GND 约 50 ms 以上触发一次全刷。面板刷新约 21 s，需给 BUSY 留足时间。E1/E2/E3/E4 分别表示复位/BUSY、上电/BUSY、刷新/BUSY、关电/BUSY异常。无 UART 时无法读取文本状态。
+
+## BLE DFU 入口（仅调用原厂 Bootloader）
+
+不接屏时，将 P0.29 接 GND，再按 RESET 并保持约 5 秒后松开。应用在复位后的启动窗口检测到该脚持续为低，将 `GPREGRET=0xA8` 后系统复位，要求 Adafruit 兼容 Bootloader 进入 BLE OTA DFU。Adafruit Bootloader 源码定义 `0xA8` 为 `DFU_MAGIC_OTA_RESET`，`0x57` 为 USB UF2 模式，`0x4e` 为 Serial-only；0xA8 适用于应用未初始化 SoftDevice 时请求 OTA。
+
+此固件没有常驻 BLE 应用栈、照片传输服务或 DFU 包。BLE OTA 是否在这块原厂 0.6.1 bootloader 上完整工作，仍需实机扫描及用匹配包验证。进入 BLE DFU 后可通过 USB 双击 RESET 返回 UF2 模式。不要把 UF2 文件当成 BLE DFU ZIP。
+
+## 构建与验证
+
+需要 clang、lld、llvm、C 编译器、Python 3。执行：
+
+```sh
+bash build.sh
+```
+
+输出 `out/supermini_s140_7_3_0.uf2/.hex/.bin/.elf/.map`、尺寸信息、测试日志和 SHA256SUMS。构建脚本强制链接地址 0x27000，UF2 生成器拒绝其他地址，并校验向量表、Seeed board-app ID、块顺序和 BIN 往返一致性。
+
+本地/CI 模拟测试不等于实机显示。当前仍未验收：USB 实际烧录、屏幕四色、BUSY 电平、BLE DFU 连接/包升级、96 KB BLE 图像传输、NFC、低功耗。GDEM0397F81 的初始化参考 GxEPD2 对应型号；请勿将该参数套用到其他 SSD2677 面板。
+
+## 依据
+
+- 原厂信息来自用户上传的 CURRENT.zip（不在仓库分发原厂镜像）。
+- S140 7.3.0 memory map: https://github.com/Wumpf/Seeed-nRF52840-Sense-projects/blob/main/memory.x
+- XIAO Sense UF2 family config: https://github.com/adafruit/Adafruit_nRF52_Bootloader/blob/master/src/boards/xiao_nrf52840_ble_sense/pinconfig.c
+- Adafruit Bootloader DFU magic values: https://github.com/adafruit/Adafruit_nRF52_Bootloader/blob/master/src/main.c
+- GDEM0397F81 controller sequence: https://github.com/ZinggJM/GxEPD2/blob/master/src/epd4c/GxEPD2_397c_GDEM0397F81.cpp
+- Panel data: https://www.good-display.com/product/577.html
+
+源代码 GPL-3.0-or-later。此为诊断固件，实机验收前不作为量产固件。

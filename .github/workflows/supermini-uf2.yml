@@ -12,15 +12,16 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install LLVM tools
         run: sudo apt-get update && sudo apt-get install -y clang lld llvm
-      - name: Build and verify both layouts
+      - name: Build exact factory S140 7.3.0 target
         run: |
           bash firmware/nrf52840/supermini_uf2/build.sh
           cd firmware/nrf52840/supermini_uf2/out
           sha256sum -c SHA256SUMS
-          printf 'commit=%s\nstatus=experimental_unverified_hardware\n' "$GITHUB_SHA" > manifest.txt
+          printf 'board=Seeed_XIAO_nRF52840_Sense\nbootloader=0.6.1\nsoftdevice=S140_7.3.0\napp_base=0x27000\nboard_app_id=0x28860045\nstatus=experimental_unverified_hardware\ncommit=%s\n' "$GITHUB_SHA" > manifest.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: supermini-uf2-diagnostic-${{ github.sha }}
+          name: xiao-nrf52840-sense-s140-7.3.0-diagnostic-${{ github.sha }}
           path: |
-            firmware/nrf52840/supermini_uf2/
+            firmware/nrf52840/supermini_uf2/out/
+            firmware/nrf52840/supermini_uf2/README.md
           if-no-files-found: error
