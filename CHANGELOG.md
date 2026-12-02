@@ -13,4 +13,10 @@
 - RAM 区按 S140 7.3.0 参考布局从 0x20007C00 开始。
 - UF2 使用 XIAO Sense board-app ID 0x28860045；与通用 nRF52840 UF2 family 0xADA52840 均由 Adafruit bootloader 接受。
 - GPREGRET 0xA8 请求原 Bootloader BLE OTA；尚待实机验证。
+
+## 2026-12-02 SuperMini V0.4 BLE DFU 包
+
+- 新增 Adafruit nrfutil DFU ZIP，dev-type 0x0052、S140 7.3.0 sd-req 0x0123，仅包含应用。
+- CI 检查 UF2 往返、DFU ZIP manifest/application.dat/application.bin 结构和 SHA256。
+- BLE OTA 实机连接与升级仍待用户验收；应用层 BLE 照片传输尚未开发。
 - 不覆盖 Bootloader、SoftDevice、MBR、UICR；原始 CURRENT.zip 不入库。

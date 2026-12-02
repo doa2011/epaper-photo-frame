@@ -1,4 +1,4 @@
-name: SuperMini UF2 diagnostic
+name: SuperMini UF2 and BLE DFU diagnostic
 on:
   push:
     paths:
@@ -10,17 +10,23 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - name: Install LLVM tools
-        run: sudo apt-get update && sudo apt-get install -y clang lld llvm
-      - name: Build exact factory S140 7.3.0 target
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install LLVM and Adafruit DFU packager
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang lld llvm
+          python -m pip install adafruit-nrfutil==0.5.3.post16
+      - name: Build exact factory S140 7.3.0 USB and BLE images
         run: |
           bash firmware/nrf52840/supermini_uf2/build.sh
           cd firmware/nrf52840/supermini_uf2/out
           sha256sum -c SHA256SUMS
-          printf 'board=Seeed_XIAO_nRF52840_Sense\nbootloader=0.6.1\nsoftdevice=S140_7.3.0\napp_base=0x27000\nboard_app_id=0x28860045\nstatus=experimental_unverified_hardware\ncommit=%s\n' "$GITHUB_SHA" > manifest.txt
+          printf 'board=Seeed_XIAO_nRF52840_Sense\nbootloader=0.6.1\nsoftdevice=S140_7.3.0\napp_base=0x27000\nboard_app_id=0x28860045\ndev_type=0x0052\nsd_req=0x0123\nstatus=experimental_unverified_hardware\ncommit=%s\n' "$GITHUB_SHA" > manifest.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: xiao-nrf52840-sense-s140-7.3.0-diagnostic-${{ github.sha }}
+          name: xiao-nrf52840-sense-s140-7.3.0-usb-ble-diagnostic-${{ github.sha }}
           path: |
             firmware/nrf52840/supermini_uf2/out/
             firmware/nrf52840/supermini_uf2/README.md

@@ -1,4 +1,4 @@
-# XIAO nRF52840 Sense + GDEM0397F81 USB/DFU 诊断 V0.3
+# XIAO nRF52840 Sense + GDEM0397F81 USB/DFU 诊断 V0.4
 
 ## 已确认的原厂启动环境
 
@@ -18,7 +18,7 @@
 
 **本版本只为 S140 7.3.0 构建，应用起始地址 0x27000。不要使用旧 V0.2 artifact 中的 `supermini_s140v6.uf2`（0x26000），它不适用于这块板。**
 
-S140 7.3.0 的 Nordic 参考内存布局为 FLASH 起始 156 KiB（0x27000），RAM 起始 31 KiB（0x20007C00）。应用 UF2 使用 Seeed XIAO Sense 专属 board-app ID `0x28860045`（USB VID:PID 0x2886:0x0045），与用户导出的 CURRENT.UF2 头部一致；Adafruit Bootloader 同时也支持通用 nRF52840 UF2 family `0xADA52840`。它只写应用区，不携带 SoftDevice、MBR 或 Bootloader。
+S140 7.3.0 的 Nordic 参考内存布局为 FLASH 起始 156 KiB（0x27000），RAM 起始 31 KiB（0x20007C00）。USB UF2 使用 Seeed XIAO Sense 专属 board-app ID `0x28860045`（USB VID:PID 0x2886:0x0045）；Adafruit Bootloader 同时支持通用 nRF52840 UF2 family `0xADA52840`。BLE DFU ZIP 使用 XIAO 的 device type `0x0052` 和 S140 7.3.0 的 SoftDevice requirement `0x0123`。两个升级包都只包含应用，不携带 SoftDevice、MBR 或 Bootloader。
 
 ## USB 首次烧录
 
@@ -36,33 +36,42 @@ S140 7.3.0 的 Nordic 参考内存布局为 FLASH 起始 156 KiB（0x27000），
 
 | GDEM0397F81 驱动板信号 | XIAO nRF52840 Sense |
 |---|---|
-| MOSI / DIN | P1.15 |
-| SCK / CLK | P1.13 |
-| CS | P1.12 |
-| DC | P1.14 |
-| RST | P0.03 |
-| BUSY | P0.02 |
-| 诊断触发 | P0.29（平时上拉，短接 GND） |
-| 诊断 UART TX | P1.11 → USB-UART RX（3.3 V，9600 8N1） |
+| MOSI / DIN | P1.15（D10） |
+| SCK / CLK | P1.13（D8） |
+| CS | P1.12（D7） |
+| DC | P1.14（D9） |
+| RST | P0.03（D1） |
+| BUSY | P0.02（D0） |
+| 诊断触发 | P0.29（D3，平时上拉，短接 GND） |
+| 诊断 UART TX | P1.11（D6）→ USB-UART RX（3.3 V，9600 8N1） |
 | GND | GND |
 
 首次只接 XIAO + USB 确认能正常启动。确认电源板/屏幕接口后再接屏。正常启动后 P0.29 悬空，UART 输出 READY；将 P0.29 短接 GND 约 50 ms 以上触发一次全刷。面板刷新约 21 s，需给 BUSY 留足时间。E1/E2/E3/E4 分别表示复位/BUSY、上电/BUSY、刷新/BUSY、关电/BUSY异常。无 UART 时无法读取文本状态。
 
-## BLE DFU 入口（仅调用原厂 Bootloader）
+## BLE DFU（调用原厂 Bootloader）
 
-不接屏时，将 P0.29 接 GND，再按 RESET 并保持约 5 秒后松开。应用在复位后的启动窗口检测到该脚持续为低，将 `GPREGRET=0xA8` 后系统复位，要求 Adafruit 兼容 Bootloader 进入 BLE OTA DFU。Adafruit Bootloader 源码定义 `0xA8` 为 `DFU_MAGIC_OTA_RESET`，`0x57` 为 USB UF2 模式，`0x4e` 为 Serial-only；0xA8 适用于应用未初始化 SoftDevice 时请求 OTA。
+本版本除 USB UF2 外，CI 还生成 BLE DFU ZIP：`supermini_s140_7_3_0_ble_dfu.zip`。包内 application.bin / application.dat / manifest.json，使用 `dev-type=0x0052`、`sd-req=0x0123`，仅升级应用区。
 
-此固件没有常驻 BLE 应用栈、照片传输服务或 DFU 包。BLE OTA 是否在这块原厂 0.6.1 bootloader 上完整工作，仍需实机扫描及用匹配包验证。进入 BLE DFU 后可通过 USB 双击 RESET 返回 UF2 模式。不要把 UF2 文件当成 BLE DFU ZIP。
+进入 BLE DFU：
+1. 暂不接屏，P0.29 接 GND。
+2. 按 RESET，持续保持约 5 秒后松开。
+3. 应用检测到启动窗口内 P0.29 持续为低，设置 `GPREGRET=0xA8` 并复位。
+4. 原厂 Adafruit 兼容 Bootloader 应进入 BLE OTA DFU；用 Android `nRF Device Firmware Update` App 扫描并选择 BLE DFU ZIP。
+
+Adafruit Bootloader 源码定义 `0xA8` 为 `DFU_MAGIC_OTA_RESET`，`0x57` 为 USB UF2 模式，`0x4e` 为 Serial-only；0xA8 适用于应用未初始化 SoftDevice 时请求 OTA。
+
+**限制：** 这只是通过原厂 Bootloader 实现 BLE 应用升级，应用本身没有常驻 BLE 栈、照片传输服务或自动无线升级。BLE OTA 包已生成并通过结构校验，但这块实物的扫描、传输和升级成功仍待验收。进入 BLE DFU 后可通过 USB 双击 RESET 返回 UF2 模式。UF2 文件只用于 USB 拖放，DFU ZIP 只用于 BLE DFU App。
 
 ## 构建与验证
 
-需要 clang、lld、llvm、C 编译器、Python 3。执行：
+需要 clang、lld、llvm、C 编译器、Python 3，以及 `adafruit-nrfutil==0.5.3.post16`：
 
 ```sh
+python3 -m pip install adafruit-nrfutil==0.5.3.post16
 bash build.sh
 ```
 
-输出 `out/supermini_s140_7_3_0.uf2/.hex/.bin/.elf/.map`、尺寸信息、测试日志和 SHA256SUMS。构建脚本强制链接地址 0x27000，UF2 生成器拒绝其他地址，并校验向量表、Seeed board-app ID、块顺序和 BIN 往返一致性。
+输出 `out/supermini_s140_7_3_0.uf2`、`out/supermini_s140_7_3_0_ble_dfu.zip`、HEX/BIN/ELF/MAP、尺寸信息、测试日志和 SHA256SUMS。构建脚本强制链接地址 0x27000，UF2 生成器拒绝其他地址，并校验向量表、Seeed board-app ID、块顺序和 BIN 往返一致性；DFU ZIP 检查 manifest / application.dat / application.bin。
 
 本地/CI 模拟测试不等于实机显示。当前仍未验收：USB 实际烧录、屏幕四色、BUSY 电平、BLE DFU 连接/包升级、96 KB BLE 图像传输、NFC、低功耗。GDEM0397F81 的初始化参考 GxEPD2 对应型号；请勿将该参数套用到其他 SSD2677 面板。
 
@@ -72,6 +81,7 @@ bash build.sh
 - S140 7.3.0 memory map: https://github.com/Wumpf/Seeed-nRF52840-Sense-projects/blob/main/memory.x
 - XIAO Sense UF2 family config: https://github.com/adafruit/Adafruit_nRF52_Bootloader/blob/master/src/boards/xiao_nrf52840_ble_sense/pinconfig.c
 - Adafruit Bootloader DFU magic values: https://github.com/adafruit/Adafruit_nRF52_Bootloader/blob/master/src/main.c
+- XIAO Sense board pinout: https://wiki.seeedstudio.com/XIAO_BLE/
 - GDEM0397F81 controller sequence: https://github.com/ZinggJM/GxEPD2/blob/master/src/epd4c/GxEPD2_397c_GDEM0397F81.cpp
 - Panel data: https://www.good-display.com/product/577.html
 

@@ -12,6 +12,17 @@ clang --target=arm-none-eabi -mcpu=cortex-m4 -mthumb -Oz -ffreestanding -fno-bui
 llvm-objcopy -O ihex "$name.elf" "$name.hex"
 llvm-objcopy -O binary "$name.elf" "$name.bin"
 python3 uf2.py "$name.bin" "$name.uf2" "$base" | tee -a out/test.log
+command -v adafruit-nrfutil >/dev/null
+adafruit-nrfutil dfu genpkg --dev-type 0x0052 --sd-req 0x0123 --application "$name.hex" "$name"_ble_dfu.zip
+python3 - "$name"_ble_dfu.zip <<'PY'
+import sys, zipfile
+with zipfile.ZipFile(sys.argv[1]) as z:
+    names=set(z.namelist())
+    assert "manifest.json" in names, names
+    assert "application.dat" in names, names
+    assert "application.bin" in names, names
+    print("PASS BLE DFU package contains manifest, application.dat and application.bin")
+PY
 llvm-size -A "$name.elf" > "$name.size.txt"
 llvm-readelf -h -l "$name.elf" > "$name.elf.txt"
-(cd out && sha256sum *.uf2 *.bin *.hex *.elf *.map *.txt > SHA256SUMS)
+(cd out && sha256sum *.uf2 *.zip *.bin *.hex *.elf *.map *.txt > SHA256SUMS)

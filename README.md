@@ -99,3 +99,8 @@ Actions 的 Firmware configuration plan 工作流在工作流进入默认分支�
 - 仅构建 `APP_BASE=0x27000`，RAM 从 `0x20007C00` 起；UF2 使用 board-app ID `0x28860045`。
 - 原导出镜像显示 SoftDevice 已存在，应用区擦除态；不重刷 Bootloader/SoftDevice/MBR/UICR。
 - GPREGRET 0xA8 BLE DFU 请求入口仍需实机验证。
+
+
+### V0.4 BLE DFU 包
+
+已在匹配的 S140 7.3.0 应用 HEX 上生成 BLE DFU ZIP（dev-type 0x0052 / sd-req 0x0123），与 USB UF2 分开提供。通过 P0.29 + RESET 请求原厂 Bootloader BLE OTA。此为 Bootloader 级应用升级，不等于应用内 BLE 传图；实机 OTA 仍待验证。详见 [SuperMini V0.4 使用说明](firmware/nrf52840/supermini_uf2/README.md)。
