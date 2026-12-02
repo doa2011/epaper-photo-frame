@@ -26,3 +26,13 @@
 
 - 首轮包生成成功，但结构测试误将包内文件名写死为 application.bin/application.dat；实际 Adafruit nrfutil 以固件名命名文件。
 - 修正为校验唯一 .bin / .dat 和 manifest.json；不改变 DFU 包内容。
+
+
+## 2026-12-03 SuperMini BLE PhotoFrame V0.5（研发分支）
+
+- 新增 Nordic nRF5 SDK BLE NUS 外设，广告名称 EPaper-PhotoFrame。
+- 图像格式限定 GDEM0397F81 800×480 2bpp，96,000 bytes；DATA 分包序号、长度和 CRC32 校验；每 8 包发状态通知。
+- CRC32 移至主循环；完整帧验证后断开 BLE 再刷新屏幕，传输中断或校验失败保留原图。
+- 新增 NUS DFU 命令、D3 上电 3 秒 GPREGRET 0xA8、四色条测试、RGB 状态灯、UART 日志。
+- 新增 PC Bleak 上传工具、主机协议测试、Nordic SDK ARM GCC 构建、USB UF2 与 BLE DFU 包。
+- 编译 CI 和实机 BLE/屏幕测试待验证；不合并 main。

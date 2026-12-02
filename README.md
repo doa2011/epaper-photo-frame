@@ -107,3 +107,9 @@ Actions 的 Firmware configuration plan 工作流在工作流进入默认分支�
 
 
 V0.4 首轮 CI 中 DFU ZIP 结构测试误判了 Adafruit nrfutil 的文件命名（固件名.bin/.dat，而非 application.bin/.dat）；已修正检查，不涉及固件或 DFU 参数变更。
+
+## 2026-12-03 SuperMini BLE PhotoFrame V0.5
+
+新增 firmware/nrf52840/supermini_ble_v0_5，基于 Nordic nRF5 SDK 17.1.0 BLE NUS 示例架构，面向 XIAO nRF52840 Sense + 原机 S140 7.3.0 + GDEM0397F81 800×480 四色屏。广播名 EPaper-PhotoFrame，nRF Connect 可扫描，NUS RX/TX UUID 和 96 KB 图像协议见 V0.5 使用说明。
+
+本次提交包括 BLE peripheral/NUS、96,000-byte 2bpp 帧接收、分片序号与每 8 包状态通知、CRC32 主循环校验、断连/坏帧不刷新、屏幕刷新后恢复广播、DFU 请求、四色条测试、PC Bleak 上传脚本和 CI。构建结果与实机状态须以 Actions 和后续验收为准；S140 7.3.0 运行兼容性、MTU/吞吐、GPIO 和屏幕刷新仍需实机测试。当前无 BLE 配对/加密，不作为量产固件。

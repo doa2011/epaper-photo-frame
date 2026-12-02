@@ -1,0 +1,63 @@
+name: SuperMini V0.5 BLE PhotoFrame
+on:
+  push:
+    branches: [feature/supermini-ble-photo-v0.5]
+    paths:
+      - 'firmware/nrf52840/supermini_ble_v0_5/**'
+      - 'tools/ble_photo_upload.py'
+      - '.github/workflows/supermini-ble-v0.5.yml'
+  pull_request:
+    paths:
+      - 'firmware/nrf52840/supermini_ble_v0_5/**'
+      - 'tools/ble_photo_upload.py'
+      - '.github/workflows/supermini-ble-v0.5.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  host-tests:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run host protocol tests
+        run: bash firmware/nrf52840/supermini_ble_v0_5/test.sh
+      - name: Upload protocol test evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: supermini-v0.5-host-tests-${{ github.sha }}
+          path: firmware/nrf52840/supermini_ble_v0_5/out/host-test.log
+  firmware-build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install ARM GCC and BLE DFU packager
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-arm-none-eabi binutils-arm-none-eabi libnewlib-arm-none-eabi make curl unzip
+          python -m pip install adafruit-nrfutil==0.5.3.post16
+      - name: Download Nordic nRF5 SDK 17.1.0
+        run: |
+          mkdir -p .deps
+          curl --fail --location --retry 3 --connect-timeout 30 \
+            https://developer.nordicsemi.com/nRF5_SDK/nRF5_SDK_v17.x.x/nRF5_SDK_17.1.0_ddde560.zip \
+            --output .deps/nRF5_SDK_17.1.0_ddde560.zip
+          unzip -q .deps/nRF5_SDK_17.1.0_ddde560.zip -d .deps
+          test -f .deps/nRF5_SDK_17.1.0_ddde560/components/toolchain/gcc/Makefile.common
+      - name: Build application-only UF2 and BLE DFU
+        env:
+          SDK_ROOT: ${{ github.workspace }}/.deps/nRF5_SDK_17.1.0_ddde560
+        run: |
+          bash firmware/nrf52840/supermini_ble_v0_5/build.sh
+          cd firmware/nrf52840/supermini_ble_v0_5/out
+          sha256sum -c SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: xiao-nrf52840-sense-v0.5-ble-photo-${{ github.sha }}
+          path: |
+            firmware/nrf52840/supermini_ble_v0_5/out/
+            firmware/nrf52840/supermini_ble_v0_5/README.md
+            tools/ble_photo_upload.py
+          if-no-files-found: error
