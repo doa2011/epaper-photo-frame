@@ -52,8 +52,16 @@ epd_proto_event_t epd_transfer_handle(epd_transfer_t*t,const uint8_t*p,uint16_t 
  default:return fail(t,EPD_RESULT_BAD_PACKET);
  }
 }
-void epd_transfer_status_packet(const epd_transfer_t*t,uint8_t result,uint8_t*out){
- if(out==NULL)return;memset(out,0,EPD_STATUS_PACKET_LEN);out[0]=0x80u;out[1]=result;
+void epd_transfer_status_packet(const epd_transfer_t *t, uint8_t result,
+                                uint8_t out[EPD_STATUS_PACKET_LEN])
+{
+ if (out == NULL)
+ {
+  return;
+ }
+ memset(out, 0, EPD_STATUS_PACKET_LEN);
+ out[0] = 0x80u;
+ out[1] = result;
  if(t==NULL){out[2]=EPD_STATE_ERROR;return;}
  out[2]=t->state;w16(&out[3],t->next_sequence);w32(&out[5],t->received);w32(&out[9],t->expected_length);
 }
