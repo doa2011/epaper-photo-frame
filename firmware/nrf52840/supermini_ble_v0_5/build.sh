@@ -8,9 +8,10 @@ if [[ -z "$SDK_ROOT" || ! -f "$SDK_ROOT/components/toolchain/gcc/Makefile.common
 fi
 command -v arm-none-eabi-gcc >/dev/null
 command -v adafruit-nrfutil >/dev/null
+GCC_ROOT="$(dirname "$(command -v arm-none-eabi-gcc)")/"
 bash "$HERE/test.sh"
-make -C "$HERE" clean SDK_ROOT="$SDK_ROOT" OUTPUT_DIRECTORY=out/build
-make -C "$HERE" SDK_ROOT="$SDK_ROOT" OUTPUT_DIRECTORY=out/build
+make -C "$HERE" clean SDK_ROOT="$SDK_ROOT" GNU_INSTALL_ROOT="$GCC_ROOT" OUTPUT_DIRECTORY=out/build
+make -C "$HERE" SDK_ROOT="$SDK_ROOT" GNU_INSTALL_ROOT="$GCC_ROOT" OUTPUT_DIRECTORY=out/build
 ELF="$HERE/out/build/nrf52840_xxaa.out"
 test -s "$ELF"
 arm-none-eabi-objcopy -O ihex "$ELF" "$HERE/out/supermini_v0_5_s140_7_3_0.hex"
