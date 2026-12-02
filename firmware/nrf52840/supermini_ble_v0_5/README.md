@@ -9,7 +9,7 @@
 - Service UUID：6E400001-B5A3-F393-E0A9-E50E24DCCA9E
 - RX（手机写入）：6E400002-B5A3-F393-E0A9-E50E24DCCA9E
 - TX（Notify）：6E400003-B5A3-F393-E0A9-E50E24DCCA9E
-- MTU 目标 247；若手机协商较小 MTU，PC 上传脚本自动降小数据包。
+- MTU 目标 247。PC 上传脚本按 NUS RX 特征允许的无响应写入大小分块。
 
 ## V0.5 图像协议
 
@@ -27,7 +27,7 @@
 
 NUS 每次写入最大 244 bytes（ATT MTU 247），其中 3 bytes 为 DATA 头，最大 payload 241 bytes。每 8 个分片发一个 13-byte TX 状态通知：0x80, result, state, next_sequence(u16), received(u32), total(u32)。状态：0 idle、1 receiving、2 frame-ready、3 error、4 refreshing。错误码：0 OK、1 bad packet、2 busy、3 sequence、4 length、5 CRC、6 format、7 panel failure。
 
-**安全刷新规则：** 断开/中断传输不刷新；接收字节数不等于 96,000 不刷新；CRC32 错误不刷新；只有完整接收、主循环 CRC 验证通过后，设备才断开 BLE 并执行屏幕刷新。刷新期间暂停广播，完成后重新广播。这样不会把半张图或坏数据写入屏幕。
+**安全刷新规则：** 提交完整帧之前断开或中断传输时不刷新；接收字节数不等于 96,000 不刷新；CRC32 错误不刷新；只有完整接收、主循环 CRC 验证通过后，设备才断开 BLE 并执行屏幕刷新。刷新期间暂停广播，完成后重新广播。这样不会把半张图或坏数据写入屏幕。
 
 ## 指示灯与按键
 
@@ -62,7 +62,14 @@ CI 使用 Nordic nRF5 SDK 17.1.0 官方压缩包、ARM GCC 和 Adafruit nrfutil�
 - bash firmware/nrf52840/supermini_ble_v0_5/test.sh
 - SDK_ROOT=/path/to/nRF5_SDK_17.1.0_ddde560 bash firmware/nrf52840/supermini_ble_v0_5/build.sh
 
-产物：USB UF2、BLE DFU ZIP、HEX/BIN/ELF、尺寸/段信息、manifest 和 SHA256SUMS。UF2 和 BLE DFU ZIP 不可混用。
+产物包括 USB UF2、BLE DFU ZIP、HEX/BIN/ELF、尺寸与段信息、manifest 和 SHA256SUMS。打包会校验 UF2 应用地址和载荷，并对照裸 BIN 核对 DFU 包内容。
+
+## 首次上板
+
+1. 可先只接 XIAO。双击 RESET 进入原厂 UF2 U 盘，将 `supermini_v0_5_s140_7_3_0.uf2` 复制进去，板子会自动重启。无需删除 U 盘中的 `CURRENT.UF2`。
+2. 在 nRF Connect 中扫描 `EPaper-PhotoFrame`，连接并订阅 NUS TX，再向 RX 写入十六进制 `10` 查询状态。断开后应能重新扫到设备。UART 若显示 `FAULT`，记录其错误码和行号。
+3. 断电接好屏幕驱动板并恢复供电。短接 D3 到 GND 后松开，测试四色条。UART 的 `EPD stage 0x07` 表示驱动流程完成，`0xE1–0xE4` 表示对应阶段 BUSY 超时。
+4. 四色条正常后，用上传脚本发送完整图片。脚本确认的是帧接收与 CRC，屏幕刷新结果以 UART 或重新连接后的状态查询为准。
 
 ## PC BLE 上传测试
 

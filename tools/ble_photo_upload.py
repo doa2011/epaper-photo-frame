@@ -33,22 +33,23 @@ async def run(path,address):
     async with BleakClient(device,timeout=30) as client:
         print(f"Connected: {device.address}; MTU={client.mtu_size}")
         await client.start_notify(TX,notification)
-        mtu=max(23,int(client.mtu_size))
-        max_payload=min(241,mtu-6)
-        if max_payload<1: raise RuntimeError(f"unsupported ATT MTU {mtu}")
+        rx = client.services.get_characteristic(RX)
+        max_payload = min(241, rx.max_write_without_response_size - 3)
+        if max_payload < 1:
+            raise RuntimeError("NUS RX write limit is too small for a DATA packet")
         start=struct.pack("<BBHHBII",0x01,0x01,800,480,1,len(frame),crc)
-        await client.write_gatt_char(RX,start,response=False)
+        await client.write_gatt_char(rx,start,response=False)
         await wait_status(queue,lambda s:s["state"]==1 and s["received"]==0)
         count=(len(frame)+max_payload-1)//max_payload
         sent=0
         for seq,offset in enumerate(range(0,len(frame),max_payload)):
             chunk=frame[offset:offset+max_payload]
-            await client.write_gatt_char(RX,b"\x02"+struct.pack("<H",seq)+chunk,response=False)
+            await client.write_gatt_char(rx,b"\x02"+struct.pack("<H",seq)+chunk,response=False)
             sent+=len(chunk)
             if (seq+1)%8==0 or sent==len(frame):
                 status=await wait_status(queue,lambda s:s["received"]==sent)
                 print(f"Uploaded {sent}/{len(frame)} ({sent*100/len(frame):.1f}%) · seq {status['sequence']}/{count}")
-        await client.write_gatt_char(RX,b"\x03",response=False)
+        await client.write_gatt_char(rx,b"\x03",response=False)
         status=await wait_status(queue,lambda s:s["state"]==2,timeout=20)
         print(f"Frame accepted and CRC verified: {status}")
         print("Device will disconnect BLE and refresh the panel; wait for advertising to resume.")

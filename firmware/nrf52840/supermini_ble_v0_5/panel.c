@@ -4,35 +4,36 @@
  */
 #include "panel.h"
 #include "nrf_delay.h"
-#define REG(a) (*(volatile uint32_t *)(uintptr_t)(a))
-#define GPIO(p) (0x50000000u+((p)>>5)*0x300u)
-#define BIT(p) (1u<<(p))
+#include "nrf_gpio.h"
 #define MOSI 47u
 #define SCK 45u
 #define CS 44u
 #define DC 46u
 #define RST 3u
 #define BUSY 2u
-#define SCSR REG(0xe000e010u)
-#define SRVR REG(0xe000e014u)
-#define SCVR REG(0xe000e018u)
 #define CMD(c,...) do{const uint8_t d[]={__VA_ARGS__};bus_cmd((c),d,sizeof d);}while(0)
-static void set(uint32_t p,bool h){REG(GPIO(p)+(h?0x508u:0x50cu))=BIT(p);}
-static bool get(uint32_t p){return (REG(GPIO(p)+0x510u)&BIT(p))!=0u;}
-static void out(uint32_t p,bool v){set(p,v);REG(GPIO(p)+0x700u+4u*(p&31u))=3u;}
-static void in(uint32_t p,uint32_t pull){REG(GPIO(p)+0x700u+4u*(p&31u))=pull<<2;}
-static void us(uint32_t n){SCSR=0u;SRVR=64u*n-1u;SCVR=0u;SCSR=5u;while((SCSR&(1u<<16))==0u){}SCSR=0u;}
+static void set(uint32_t pin, bool high)
+{
+    nrf_gpio_pin_write(pin, high);
+}
+
+static void out(uint32_t pin, bool high)
+{
+    set(pin, high);
+    nrf_gpio_cfg_output(pin);
+}
+
 void delay_ms(uint32_t ms){nrf_delay_ms(ms);}
 static bool ready(uint32_t timeout){while(busy_low()){if(timeout--==0u)return false;delay_ms(1u);}return true;}
 static bool cycle(uint32_t timeout){uint32_t start=500u;while(!busy_low()){if(start--==0u)return false;delay_ms(1u);}return ready(timeout);}
-void panel_bus_init(void){out(CS,true);out(DC,false);out(MOSI,false);out(SCK,false);out(RST,true);in(BUSY,0u);}
-static void spi(uint8_t v){for(uint8_t b=0;b<8u;++b){set(MOSI,(v&0x80u)!=0u);us(1u);set(SCK,true);us(1u);set(SCK,false);v<<=1;}}
+void panel_bus_init(void){out(CS,true);out(DC,false);out(MOSI,false);out(SCK,false);out(RST,true);nrf_gpio_cfg_input(BUSY, NRF_GPIO_PIN_PULLUP);}
+static void spi(uint8_t v){for(uint8_t b=0;b<8u;++b){set(MOSI,(v&0x80u)!=0u);nrf_delay_us(1u);set(SCK,true);nrf_delay_us(1u);set(SCK,false);v<<=1;}}
 void bus_cmd(uint8_t c,const uint8_t*d,uint32_t n){set(DC,false);set(CS,false);spi(c);set(CS,true);if(n){set(DC,true);set(CS,false);while(n--)spi(*d++);set(CS,true);}}
 void bus_frame_begin(void){set(DC,true);set(CS,false);}
 void bus_frame_byte(uint8_t v){spi(v);}
 void bus_frame_end(void){set(CS,true);}
 void panel_reset(void){set(RST,true);delay_ms(100u);set(RST,false);delay_ms(10u);set(RST,true);delay_ms(30u);}
-bool busy_low(void){return !get(BUSY);}
+bool busy_low(void){return nrf_gpio_pin_read(BUSY) == 0u;}
 uint8_t bar_byte(uint32_t o){const uint8_t p[4]={0x55u,0x00u,0xffu,0xaau};return p[(o%200u)/50u];}
 static void window(void){CMD(0x83,0x00,0x00,0x03,0x1f,0x00,0x00,0x01,0xdf,0x00);}
 static uint32_t panel_update(const uint8_t*frame){
