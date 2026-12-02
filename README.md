@@ -87,3 +87,8 @@ Actions 的 Firmware configuration plan 工作流在工作流进入默认分支�
 三个上传产物仅为约 803–804 B 的编译证据压缩包，不是可刷写固件。GDEM0397F81 的 96000 B 完整帧若另行常驻 RAM，按诊断日志的剩余 226884 B 估算尚余 130884 B，未计 BLE 栈、线程及运行时开销，不代表正式固件内存验证。下一步需确认许可证、链接地址、板卡引脚和实际固件产物，再进行外供电色条测试。
 
 同一基准 [Python CI](https://github.com/doa2011/epaper-photo-frame/actions/runs/46145593681) 3.11/3.12 各 41 项通过，[配置 CI](https://github.com/doa2011/epaper-photo-frame/actions/runs/46145593682) 13 项通过，[Docker CI](https://github.com/doa2011/epaper-photo-frame/actions/runs/46145593703) smoke job 通过。未进行实机、BLE/NFC 或 DSM7 实际部署验收。
+
+
+## 2026-12-02 SuperMini USB 实验诊断 V0.2
+
+独立 [SuperMini UF2 诊断](firmware/nrf52840/supermini_uf2/README.md) 目标，GDEM0397F81 + 外供电，S140 v6/v7 分别链接 0x26000/0x27000；本地 ARM 编译、3 项色条/错误模拟和 2 项 UF2 回读校验通过。原厂 Bootloader 未确认，实机待验收。P0.29 开机长按请求兼容 Bootloader BLE DFU；仅入口、无正常应用 BLE 协议栈或升级包、未完成 OTA。原 DK 诊断及 NAS/HA 计划保留。CI 结果以 Actions 为准。

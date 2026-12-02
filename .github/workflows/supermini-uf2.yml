@@ -1,0 +1,26 @@
+name: SuperMini UF2 diagnostic
+on:
+  push:
+    paths:
+      - 'firmware/nrf52840/supermini_uf2/**'
+      - '.github/workflows/supermini-uf2.yml'
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install LLVM tools
+        run: sudo apt-get update && sudo apt-get install -y clang lld llvm
+      - name: Build and verify both layouts
+        run: |
+          bash firmware/nrf52840/supermini_uf2/build.sh
+          cd firmware/nrf52840/supermini_uf2/out
+          sha256sum -c SHA256SUMS
+          printf 'commit=%s\nstatus=experimental_unverified_hardware\n' "$GITHUB_SHA" > manifest.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: supermini-uf2-diagnostic-${{ github.sha }}
+          path: |
+            firmware/nrf52840/supermini_uf2/
+          if-no-files-found: error
