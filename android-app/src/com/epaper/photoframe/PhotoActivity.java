@@ -28,8 +28,16 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
+import android.widget.SeekBar;
 import android.widget.TextView;
+import java.io.File;
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
+import java.text.DateFormat;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.Date;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -40,12 +48,14 @@ public final class PhotoActivity extends Activity {
             PAPER = 0xfff5f6ee, SOFT = 0xffe4eee5, WHITE = 0xffffffff;
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private LinearLayout root, pages, navigation;
-    private Button photoTab, frameTab;
+    private Button photoTab, historyTab, frameTab;
     private TextView statusLabel;
     private ProgressBar progressBar;
     private Bitmap source, preview;
     private byte[] imageData;
-    private boolean framePage, busy, crop = true;
+    private boolean busy, crop = true;
+    private int page;
+    private float zoom = 1f;
     private int rotation, progress;
     private float cropX = .5f, cropY = .5f, downX, downY;
     private Runnable pendingPermissionAction;
@@ -66,9 +76,11 @@ public final class PhotoActivity extends Activity {
         navigation = row();
         navigation.setPadding(dp(16), dp(8), dp(16), dp(8));
         navigation.setBackgroundColor(WHITE);
-        photoTab = button("照片", false, () -> { framePage = false; showPage(); });
-        frameTab = button("相框", false, () -> { framePage = true; showPage(); });
+        photoTab = button("照片", false, () -> { page = 0; showPage(); });
+        historyTab = button("记录", false, () -> { page = 1; showPage(); });
+        frameTab = button("相框", false, () -> { page = 2; showPage(); });
         addWeighted(navigation, photoTab);
+        addWeighted(navigation, historyTab);
         addWeighted(navigation, frameTab);
         root.addView(navigation);
         setContentView(root);
@@ -78,21 +90,42 @@ public final class PhotoActivity extends Activity {
                 android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
                         | android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);
         showPage();
+        if (state == null) receiveShare(getIntent());
+    }
+
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        receiveShare(intent);
+    }
+
+    private void receiveShare(Intent intent) {
+        if (!Intent.ACTION_SEND.equals(intent.getAction())) return;
+        Uri uri = intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri.class);
+        if (uri == null) {
+            setStatus("没有收到可读取的照片", 0);
+        } else if (busy) {
+            android.widget.Toast.makeText(this, "请等当前操作结束后再分享", android.widget.Toast.LENGTH_LONG).show();
+        } else {
+            page = 0;
+            loadPhoto(uri);
+        }
     }
 
     private void showPage() {
         pages.removeAllViews();
-        style(photoTab, !framePage);
-        style(frameTab, framePage);
+        style(photoTab, page == 0);
+        style(historyTab, page == 1);
+        style(frameTab, page == 2);
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
         pages.addView(scroll, new LinearLayout.LayoutParams(-1, -1));
         LinearLayout body = column();
         body.setPadding(dp(22), dp(22), dp(22), dp(20));
         scroll.addView(body);
-        add(body, text(framePage ? "相框" : "给相框换张照片", 27, INK, true), 5);
-        add(body, text(framePage ? FrameLink.NAME : "800 × 480 · 四色墨水屏", 14, MUTED, false), 20);
-        if (framePage) showFrame(body);
+        add(body, text(page == 2 ? "相框" : page == 1 ? "发送记录" : "给相框换张照片", 27, INK, true), 5);
+        add(body, text(page == 2 ? FrameLink.NAME : page == 1 ? "保存在手机上 · 最近 20 张" : "800 × 480 · 四色墨水屏", 14, MUTED, false), 20);
+        if (page == 2) showFrame(body);
+        else if (page == 1) showHistory(body);
         else showPhoto(body);
         progressBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         progressBar.setMax(Frame.SIZE);
@@ -118,6 +151,11 @@ public final class PhotoActivity extends Activity {
         image.setAdjustViewBounds(true);
         image.setScaleType(ImageView.ScaleType.FIT_CENTER);
         body.addView(image, new LinearLayout.LayoutParams(-1, -2));
+        if (source == null) {
+            add(body, button("重新发送", true, () -> operate(0, imageData)), 10);
+            add(body, button("从手机相册选图", false, this::pick), 16);
+            return;
+        }
         if (crop && !busy) image.setOnTouchListener((view, event) -> moveCrop(view, event));
         add(body, text(crop ? "拖动预览调整裁剪位置" : "完整保留画面，空白区域填白", 13, MUTED, false), 14);
         LinearLayout edits = row();
@@ -131,9 +169,78 @@ public final class PhotoActivity extends Activity {
             render();
         }));
         add(body, edits, 8);
+        if (crop) {
+            add(body, text("缩放裁剪", 14, INK, true), 0);
+            SeekBar slider = new SeekBar(this);
+            slider.setContentDescription("缩放裁剪");
+            slider.setMax(200);
+            slider.setProgress(Math.round((zoom - 1f) * 100));
+            slider.setEnabled(!busy);
+            slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+                @Override public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
+                    if (!fromUser) return;
+                    zoom = 1f + progress / 100f;
+                    updatePreview();
+                    image.setImageBitmap(preview);
+                }
+                @Override public void onStartTrackingTouch(SeekBar bar) {}
+                @Override public void onStopTrackingTouch(SeekBar bar) {}
+            });
+            add(body, slider, 8);
+        }
         add(body, button("换一张", false, this::pick), 10);
-        byte[] frame = imageData;
-        add(body, button("发送到相框", true, () -> operate(0, frame)), 16);
+        add(body, button("发送到相框", true, () -> operate(0, imageData)), 16);
+    }
+
+    private File[] historyFiles() {
+        File directory = new File(getFilesDir(), "history");
+        File[] frames = directory.listFiles((dir, name) -> name.endsWith(".frame"));
+        if (frames == null) return new File[0];
+        Arrays.sort(frames, Comparator.comparing(File::getName).reversed());
+        return frames;
+    }
+
+    private void saveHistory(byte[] frame) throws IOException {
+        File directory = new File(getFilesDir(), "history");
+        Files.createDirectories(directory.toPath());
+        File pending = File.createTempFile("send", ".tmp", directory);
+        try {
+            Files.write(pending.toPath(), frame);
+            File saved = new File(directory, System.currentTimeMillis() + ".frame");
+            Files.move(pending.toPath(), saved.toPath(), StandardCopyOption.ATOMIC_MOVE);
+        } finally {
+            Files.deleteIfExists(pending.toPath());
+        }
+        File[] frames = historyFiles();
+        for (int i = 20; i < frames.length; i++) Files.deleteIfExists(frames[i].toPath());
+    }
+
+    private void showHistory(LinearLayout body) {
+        File[] frames = historyFiles();
+        if (frames.length == 0) {
+            add(body, text("首次传图校验通过后，照片会出现在这里。", 15, MUTED, false), 16);
+        }
+        for (File file : frames) {
+            String name = file.getName();
+            Date date = new Date(Long.parseLong(name.substring(0, name.indexOf('.'))));
+            add(body, button(DateFormat.getDateTimeInstance().format(date) + " · 打开预览", false,
+                    () -> openHistory(file)), 8);
+        }
+    }
+
+    private void openHistory(File file) {
+        try {
+            byte[] frame = Files.readAllBytes(file.toPath());
+            int[] pixels = Frame.unpack(frame);
+            preview = Bitmap.createBitmap(pixels, Frame.WIDTH, Frame.HEIGHT, Bitmap.Config.ARGB_8888);
+            source = null;
+            imageData = frame;
+            page = 0;
+            status = "历史照片，可重新发送";
+            showPage();
+        } catch (IOException | IllegalArgumentException error) {
+            setStatus("无法读取这条发送记录", 0);
+        }
     }
 
     private void showFrame(LinearLayout body) {
@@ -152,7 +259,7 @@ public final class PhotoActivity extends Activity {
             case MotionEvent.ACTION_UP:
                 float width = rotation % 180 == 0 ? source.getWidth() : source.getHeight();
                 float height = rotation % 180 == 0 ? source.getHeight() : source.getWidth();
-                float scale = Math.max(Frame.WIDTH / width, Frame.HEIGHT / height);
+                float scale = Math.max(Frame.WIDTH / width, Frame.HEIGHT / height) * zoom;
                 float excessX = width * scale - Frame.WIDTH, excessY = height * scale - Frame.HEIGHT;
                 if (excessX > 1) cropX = clamp(cropX - (event.getX() - downX) * Frame.WIDTH
                         / (view.getWidth() * excessX));
@@ -179,7 +286,10 @@ public final class PhotoActivity extends Activity {
         super.onActivityResult(request, result, data);
         if (request != PICK_IMAGE || result != RESULT_OK || data == null) return;
         Uri uri = data.getData();
-        if (uri == null) return;
+        if (uri != null) loadPhoto(uri);
+    }
+
+    private void loadPhoto(Uri uri) {
         setBusy(true);
         setStatus("正在读取照片…", 0);
         worker.execute(() -> {
@@ -193,6 +303,7 @@ public final class PhotoActivity extends Activity {
                 post(() -> {
                     source = decoded;
                     rotation = 0;
+                    zoom = 1f;
                     cropX = cropY = .5f;
                     setBusy(false);
                     render();
@@ -207,6 +318,13 @@ public final class PhotoActivity extends Activity {
     }
 
     private void render() {
+        updatePreview();
+        status = "四色预览已就绪";
+        progress = 0;
+        showPage();
+    }
+
+    private void updatePreview() {
         Bitmap result = Bitmap.createBitmap(Frame.WIDTH, Frame.HEIGHT, Bitmap.Config.ARGB_8888);
         Canvas canvas = new Canvas(result);
         canvas.drawColor(Color.WHITE);
@@ -214,7 +332,7 @@ public final class PhotoActivity extends Activity {
         float w = rotation % 180 == 0 ? imageWidth : imageHeight;
         float h = rotation % 180 == 0 ? imageHeight : imageWidth;
         float sx = Frame.WIDTH / w, sy = Frame.HEIGHT / h;
-        float scale = crop ? Math.max(sx, sy) : Math.min(sx, sy);
+        float scale = crop ? Math.max(sx, sy) * zoom : Math.min(sx, sy);
         float x = (Frame.WIDTH - w * scale) * (crop ? cropX : .5f);
         float y = (Frame.HEIGHT - h * scale) * (crop ? cropY : .5f);
         canvas.translate(x + w * scale / 2, y + h * scale / 2);
@@ -226,8 +344,6 @@ public final class PhotoActivity extends Activity {
         imageData = Frame.quantize(pixels);
         result.setPixels(pixels, 0, Frame.WIDTH, 0, 0, Frame.WIDTH, Frame.HEIGHT);
         preview = result;
-        status = "四色预览已就绪";
-        showPage();
     }
 
     private void operate(int action, byte[] frame) {
@@ -250,7 +366,12 @@ public final class PhotoActivity extends Activity {
                         post(() -> setStatus("正在发送照片…", 0));
                         link.send(frame, bytes -> post(() ->
                                 setStatus("正在发送照片 · " + bytes * 100 / Frame.SIZE + "%", bytes)));
-                        post(() -> setStatus("相框已校验照片，正在刷新屏幕", Frame.SIZE));
+                        try {
+                            saveHistory(frame);
+                            post(() -> setStatus("相框已校验照片，请等待屏幕刷新", Frame.SIZE));
+                        } catch (IOException error) {
+                            post(() -> setStatus("相框已校验照片，但手机未能保存发送记录", Frame.SIZE));
+                        }
                     } else if (action == 1) {
                         Frame.Status answer = link.query();
                         post(() -> setStatus(describe(answer), 0));

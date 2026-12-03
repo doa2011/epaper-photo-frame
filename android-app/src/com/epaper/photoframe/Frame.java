@@ -20,6 +20,15 @@ final class Frame {
         return packed;
     }
 
+    static int[] unpack(byte[] frame) {
+        if (frame.length != SIZE) throw new IllegalArgumentException("Invalid frame size");
+        int[] pixels = new int[WIDTH * HEIGHT];
+        for (int i = 0; i < pixels.length; i++) {
+            pixels[i] = COLORS[(frame[i / 4] >> (6 - 2 * (i % 4))) & 3];
+        }
+        return pixels;
+    }
+
     private static int nearest(int pixel) {
         int best = 0, score = Integer.MAX_VALUE;
         for (int i = 0; i < COLORS.length; i++) {

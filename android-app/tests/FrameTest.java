@@ -11,6 +11,7 @@ public final class FrameTest {
         assert image.length == 96000;
         assert image[0] == 0x1b;
         assert image[1] == 0;
+        assert Arrays.equals(pixels, Frame.unpack(image));
         byte[] start = Frame.start(new byte[Frame.SIZE]);
         assert Arrays.equals(start, new byte[]{1, 1, 0x20, 3, (byte) 0xe0, 1, 1,
                 0, 0x77, 1, 0, 0x67, 0x1c, 0x5e, 0x5e});
