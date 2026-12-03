@@ -1,0 +1,32 @@
+name: Android Photo Frame APK
+
+on:
+  push:
+    paths: ['android-app/**', '.github/workflows/android-app.yml']
+  pull_request:
+    paths: ['android-app/**', '.github/workflows/android-app.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install Android SDK components
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.1"
+      - name: Test, build and verify signed APK
+        run: bash android-app/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: epaper-photo-frame-android
+          path: |
+            android-app/out/epaper-photo-frame-debug.apk
+            android-app/out/SHA256SUMS
+          if-no-files-found: error

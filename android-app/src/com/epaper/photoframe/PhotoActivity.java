@@ -1,0 +1,381 @@
+package com.epaper.photoframe;
+
+import android.Manifest;
+import android.annotation.SuppressLint;
+import android.app.Activity;
+import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothManager;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.ImageDecoder;
+import android.graphics.Paint;
+import android.graphics.RectF;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
+import android.os.Bundle;
+import android.provider.MediaStore;
+import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.WindowInsets;
+import android.view.WindowManager;
+import android.widget.Button;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ProgressBar;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import java.io.IOException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+@SuppressLint("MissingPermission")
+public final class PhotoActivity extends Activity {
+    private static final int PICK_IMAGE = 101, BLE_PERMISSION = 102;
+    private static final int INK = 0xff162c25, MUTED = 0xff506359, GREEN = 0xff225b44,
+            PAPER = 0xfff5f6ee, SOFT = 0xffe4eee5, WHITE = 0xffffffff;
+    private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private LinearLayout root, pages, navigation;
+    private Button photoTab, frameTab;
+    private TextView statusLabel;
+    private ProgressBar progressBar;
+    private Bitmap source, preview;
+    private byte[] imageData;
+    private boolean framePage, busy, crop = true;
+    private int rotation, progress;
+    private float cropX = .5f, cropY = .5f, downX, downY;
+    private Runnable pendingPermissionAction;
+    private String status = "尚未连接相框";
+
+    @Override public void onCreate(Bundle state) {
+        super.onCreate(state);
+        getWindow().setDecorFitsSystemWindows(false);
+        root = column();
+        root.setBackgroundColor(PAPER);
+        root.setOnApplyWindowInsetsListener((view, insets) -> {
+            var safe = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+            view.setPadding(safe.left, safe.top, safe.right, safe.bottom);
+            return insets;
+        });
+        pages = column();
+        root.addView(pages, new LinearLayout.LayoutParams(-1, 0, 1));
+        navigation = row();
+        navigation.setPadding(dp(16), dp(8), dp(16), dp(8));
+        navigation.setBackgroundColor(WHITE);
+        photoTab = button("照片", false, () -> { framePage = false; showPage(); });
+        frameTab = button("相框", false, () -> { framePage = true; showPage(); });
+        addWeighted(navigation, photoTab);
+        addWeighted(navigation, frameTab);
+        root.addView(navigation);
+        setContentView(root);
+        getWindow().getDecorView().getWindowInsetsController().setSystemBarsAppearance(
+                android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                        | android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS,
+                android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                        | android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);
+        showPage();
+    }
+
+    private void showPage() {
+        pages.removeAllViews();
+        style(photoTab, !framePage);
+        style(frameTab, framePage);
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        pages.addView(scroll, new LinearLayout.LayoutParams(-1, -1));
+        LinearLayout body = column();
+        body.setPadding(dp(22), dp(22), dp(22), dp(20));
+        scroll.addView(body);
+        add(body, text(framePage ? "相框" : "给相框换张照片", 27, INK, true), 5);
+        add(body, text(framePage ? FrameLink.NAME : "800 × 480 · 四色墨水屏", 14, MUTED, false), 20);
+        if (framePage) showFrame(body);
+        else showPhoto(body);
+        progressBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        progressBar.setMax(Frame.SIZE);
+        add(body, progressBar, 8);
+        statusLabel = text(status, 14, MUTED, false);
+        statusLabel.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        add(body, statusLabel, 0);
+        updateStatus();
+    }
+
+    private void showPhoto(LinearLayout body) {
+        if (preview == null) {
+            TextView empty = text("选择照片后可预览四色效果", 15, MUTED, false);
+            empty.setGravity(Gravity.CENTER);
+            empty.setBackground(background(WHITE, 16));
+            body.addView(empty, new LinearLayout.LayoutParams(-1, dp(176)));
+            add(body, button("从手机相册选图", true, this::pick), 14);
+            return;
+        }
+        ImageView image = new ImageView(this);
+        image.setImageBitmap(preview);
+        image.setContentDescription("四色预览");
+        image.setAdjustViewBounds(true);
+        image.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        body.addView(image, new LinearLayout.LayoutParams(-1, -2));
+        if (crop && !busy) image.setOnTouchListener((view, event) -> moveCrop(view, event));
+        add(body, text(crop ? "拖动预览调整裁剪位置" : "完整保留画面，空白区域填白", 13, MUTED, false), 14);
+        LinearLayout edits = row();
+        addWeighted(edits, button("旋转 90°", false, () -> {
+            rotation = (rotation + 90) % 360;
+            cropX = cropY = .5f;
+            render();
+        }));
+        addWeighted(edits, button(crop ? "改为完整显示" : "改为裁剪铺满", false, () -> {
+            crop = !crop;
+            render();
+        }));
+        add(body, edits, 8);
+        add(body, button("换一张", false, this::pick), 10);
+        byte[] frame = imageData;
+        add(body, button("发送到相框", true, () -> operate(0, frame)), 16);
+    }
+
+    private void showFrame(LinearLayout body) {
+        add(body, button("查询相框状态", true, () -> operate(1, null)), 10);
+        add(body, button("刷新四色条", false, () -> operate(2, null)), 16);
+        add(body, text("测试四色条会替换屏幕当前画面。", 13, MUTED, false), 16);
+    }
+
+    private boolean moveCrop(View view, MotionEvent event) {
+        switch (event.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                downX = event.getX();
+                downY = event.getY();
+                view.getParent().requestDisallowInterceptTouchEvent(true);
+                return true;
+            case MotionEvent.ACTION_UP:
+                float width = rotation % 180 == 0 ? source.getWidth() : source.getHeight();
+                float height = rotation % 180 == 0 ? source.getHeight() : source.getWidth();
+                float scale = Math.max(Frame.WIDTH / width, Frame.HEIGHT / height);
+                float excessX = width * scale - Frame.WIDTH, excessY = height * scale - Frame.HEIGHT;
+                if (excessX > 1) cropX = clamp(cropX - (event.getX() - downX) * Frame.WIDTH
+                        / (view.getWidth() * excessX));
+                if (excessY > 1) cropY = clamp(cropY - (event.getY() - downY) * Frame.HEIGHT
+                        / (view.getHeight() * excessY));
+                view.performClick();
+                render();
+                return true;
+            default:
+                return true;
+        }
+    }
+
+    private static float clamp(float value) { return Math.max(0f, Math.min(1f, value)); }
+
+    private void pick() {
+        if (busy) return;
+        Intent intent = new Intent(MediaStore.ACTION_PICK_IMAGES);
+        intent.setType("image/*");
+        startActivityForResult(intent, PICK_IMAGE);
+    }
+
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        if (request != PICK_IMAGE || result != RESULT_OK || data == null) return;
+        Uri uri = data.getData();
+        if (uri == null) return;
+        setBusy(true);
+        setStatus("正在读取照片…", 0);
+        worker.execute(() -> {
+            try {
+                Bitmap decoded = ImageDecoder.decodeBitmap(ImageDecoder.createSource(getContentResolver(), uri),
+                        (decoder, info, src) -> {
+                            decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
+                            int largest = Math.max(info.getSize().getWidth(), info.getSize().getHeight());
+                            decoder.setTargetSampleSize(Math.max(1, largest / 1800));
+                        });
+                post(() -> {
+                    source = decoded;
+                    rotation = 0;
+                    cropX = cropY = .5f;
+                    setBusy(false);
+                    render();
+                });
+            } catch (IOException | RuntimeException error) {
+                post(() -> {
+                    setStatus("无法读取这张照片", 0);
+                    setBusy(false);
+                });
+            }
+        });
+    }
+
+    private void render() {
+        Bitmap result = Bitmap.createBitmap(Frame.WIDTH, Frame.HEIGHT, Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(result);
+        canvas.drawColor(Color.WHITE);
+        float imageWidth = source.getWidth(), imageHeight = source.getHeight();
+        float w = rotation % 180 == 0 ? imageWidth : imageHeight;
+        float h = rotation % 180 == 0 ? imageHeight : imageWidth;
+        float sx = Frame.WIDTH / w, sy = Frame.HEIGHT / h;
+        float scale = crop ? Math.max(sx, sy) : Math.min(sx, sy);
+        float x = (Frame.WIDTH - w * scale) * (crop ? cropX : .5f);
+        float y = (Frame.HEIGHT - h * scale) * (crop ? cropY : .5f);
+        canvas.translate(x + w * scale / 2, y + h * scale / 2);
+        canvas.rotate(rotation);
+        float dx = imageWidth * scale / 2, dy = imageHeight * scale / 2;
+        canvas.drawBitmap(source, null, new RectF(-dx, -dy, dx, dy), new Paint(Paint.FILTER_BITMAP_FLAG));
+        int[] pixels = new int[Frame.WIDTH * Frame.HEIGHT];
+        result.getPixels(pixels, 0, Frame.WIDTH, 0, 0, Frame.WIDTH, Frame.HEIGHT);
+        imageData = Frame.quantize(pixels);
+        result.setPixels(pixels, 0, Frame.WIDTH, 0, 0, Frame.WIDTH, Frame.HEIGHT);
+        preview = result;
+        status = "四色预览已就绪";
+        showPage();
+    }
+
+    private void operate(int action, byte[] frame) {
+        if (busy) return;
+        withBluetooth(() -> {
+            var manager = getSystemService(BluetoothManager.class);
+            BluetoothAdapter adapter = manager == null ? null : manager.getAdapter();
+            if (adapter == null || !adapter.isEnabled()) {
+                setStatus("请打开手机蓝牙后重试", 0);
+                return;
+            }
+            setBusy(true);
+            setStatus("正在寻找相框…", 0);
+            worker.execute(() -> {
+                try (FrameLink link = new FrameLink()) {
+                    var device = FrameLink.scan(adapter);
+                    post(() -> setStatus("正在连接相框…", 0));
+                    link.connect(getApplicationContext(), device);
+                    if (action == 0) {
+                        post(() -> setStatus("正在发送照片…", 0));
+                        link.send(frame, bytes -> post(() ->
+                                setStatus("正在发送照片 · " + bytes * 100 / Frame.SIZE + "%", bytes)));
+                        post(() -> setStatus("相框已校验照片，正在刷新屏幕", Frame.SIZE));
+                    } else if (action == 1) {
+                        Frame.Status answer = link.query();
+                        post(() -> setStatus(describe(answer), 0));
+                    } else {
+                        link.colorBars();
+                        post(() -> setStatus("相框已接受四色条命令，请查看屏幕", 0));
+                    }
+                } catch (Exception error) {
+                    post(() -> setStatus(error.getMessage() == null ? "蓝牙操作失败" : error.getMessage(), 0));
+                } finally {
+                    post(() -> setBusy(false));
+                }
+            });
+        });
+    }
+
+    private static String describe(Frame.Status value) {
+        if (value.result() == 7) return "屏幕刷新失败，请检查接线或串口 BUSY 日志";
+        if (value.result() != 0) return "相框返回错误 " + value.result();
+        return switch (value.state()) {
+            case 0 -> "相框空闲，可以发送照片";
+            case 1 -> "相框正在收图 · " + value.received() + " 字节";
+            case 2 -> "相框已收齐照片";
+            case 4 -> "相框正在刷新";
+            default -> "相框状态 " + value.state();
+        };
+    }
+
+    private void withBluetooth(Runnable action) {
+        if (checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN) == PackageManager.PERMISSION_GRANTED
+                && checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED) {
+            action.run();
+            return;
+        }
+        pendingPermissionAction = action;
+        requestPermissions(new String[]{Manifest.permission.BLUETOOTH_SCAN,
+                Manifest.permission.BLUETOOTH_CONNECT}, BLE_PERMISSION);
+    }
+
+    @Override public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(request, permissions, results);
+        if (request != BLE_PERMISSION) return;
+        Runnable action = pendingPermissionAction;
+        pendingPermissionAction = null;
+        if (action != null && results.length == 2
+                && results[0] == PackageManager.PERMISSION_GRANTED
+                && results[1] == PackageManager.PERMISSION_GRANTED) action.run();
+        else setStatus("请在手机设置中允许「附近的设备」权限", 0);
+    }
+
+    private void post(Runnable action) {
+        runOnUiThread(() -> { if (!isDestroyed()) action.run(); });
+    }
+
+    private void setStatus(String message, int bytes) {
+        status = message;
+        progress = bytes;
+        updateStatus();
+    }
+
+    private void updateStatus() {
+        if (statusLabel != null) statusLabel.setText(status);
+        if (progressBar != null) {
+            progressBar.setProgress(progress);
+            progressBar.setVisibility(busy && progress > 0 ? View.VISIBLE : View.GONE);
+        }
+    }
+
+    private void setBusy(boolean enabled) {
+        busy = enabled;
+        if (enabled) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        showPage();
+    }
+
+    @Override protected void onDestroy() {
+        worker.shutdownNow();
+        super.onDestroy();
+    }
+
+    private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
+    private LinearLayout row() { return new LinearLayout(this); }
+    private LinearLayout column() {
+        LinearLayout view = row();
+        view.setOrientation(LinearLayout.VERTICAL);
+        return view;
+    }
+    private void add(LinearLayout container, View view, int below) {
+        var params = new LinearLayout.LayoutParams(-1, -2);
+        params.bottomMargin = dp(below);
+        container.addView(view, params);
+    }
+    private void addWeighted(LinearLayout container, View view) {
+        var params = new LinearLayout.LayoutParams(0, -2, 1);
+        params.setMargins(dp(3), 0, dp(3), 0);
+        container.addView(view, params);
+    }
+    private TextView text(String value, int size, int color, boolean bold) {
+        TextView view = new TextView(this);
+        view.setText(value);
+        view.setTextSize(size);
+        view.setTextColor(color);
+        if (bold) view.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        return view;
+    }
+    private GradientDrawable background(int color, int radius) {
+        GradientDrawable shape = new GradientDrawable();
+        shape.setColor(color);
+        shape.setCornerRadius(dp(radius));
+        return shape;
+    }
+    private void style(Button button, boolean active) {
+        button.setBackground(background(active ? GREEN : SOFT, 14));
+        button.setTextColor(active ? WHITE : INK);
+    }
+    private Button button(String label, boolean active, Runnable action) {
+        Button button = new Button(this);
+        button.setText(label);
+        button.setTextSize(15);
+        button.setAllCaps(false);
+        button.setMinHeight(dp(48));
+        style(button, active);
+        button.setEnabled(!busy);
+        button.setAlpha(busy ? .56f : 1f);
+        button.setOnClickListener(view -> action.run());
+        return button;
+    }
+}
