@@ -22,11 +22,18 @@
 #define APP_BLE_OBSERVER_PRIO 3u
 #ifdef PANEL_270C_DIAG
 #define DEVICE_NAME "EPaper-270C-Diag"
+#define DIAG_TAG "270C"
+#elif defined(PANEL_397_DIAG)
+#define DEVICE_NAME "EPaper-397-Diag"
+#define DIAG_TAG "397F"
+#else
+#define DEVICE_NAME "EPaper-PhotoFrame"
+#endif
+
+#ifdef DIAG_TAG
 static uint8_t diag_stage = 1u;
 static uint8_t diag_steps, diag_busy_low;
 static uint8_t diag_run;
-#else
-#define DEVICE_NAME "EPaper-PhotoFrame"
 #endif
 #define APP_ADV_INTERVAL 64u
 #define MIN_CONN_INTERVAL MSEC_TO_UNITS(15,UNIT_1_25_MS)
@@ -67,7 +74,7 @@ static void uart_hex(uint32_t value, unsigned digits)
 
 void report(uint32_t stage)
 {
-#ifdef PANEL_270C_DIAG
+#ifdef DIAG_TAG
     if (stage == 2u)
     {
         ++diag_run;
@@ -174,7 +181,7 @@ static void nus_data_handler(ble_nus_evt_t *event)
 
     const uint8_t *data = event->params.rx_data.p_data;
     uint16_t length = event->params.rx_data.length;
-#ifdef PANEL_270C_DIAG
+#ifdef DIAG_TAG
     if (length != 1u || (data[0] != 0x10u && data[0] != 0x11u)) return;
 #endif
     /* Keep the committed buffer and its CRC result stable until refresh. */
@@ -214,7 +221,7 @@ static void status_notify(void)
     uint16_t length = EPD_STATUS_PACKET_LEN;
     if (!m_status_pending || !m_notify_enabled || m_conn_handle == BLE_CONN_HANDLE_INVALID) return;
     epd_transfer_status_packet(&m_transfer, m_transfer.last_result, m_status_packet);
-#ifdef PANEL_270C_DIAG
+#ifdef DIAG_TAG
     /* 0x80 envelope: sequence=stage/run, received=BUSY telemetry, total=tag. */
     m_status_packet[1] = diag_stage >= 0xe0u && !m_test_pending ? EPD_RESULT_PANEL_FAILURE : EPD_RESULT_OK;
     m_status_packet[3] = diag_stage;
@@ -223,7 +230,7 @@ static void status_notify(void)
     m_status_packet[6] = diag_busy_low;
     m_status_packet[7] = busy_low();
     m_status_packet[8] = m_test_pending;
-    memcpy(m_status_packet + 9, "270C", 4);
+    memcpy(m_status_packet + 9, DIAG_TAG, 4);
 #endif
     uint32_t result = ble_nus_data_send(&m_nus, m_status_packet, &length, m_conn_handle);
     if (result != NRF_ERROR_RESOURCES) m_status_pending = false;

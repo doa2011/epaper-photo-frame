@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
  * IL91874 setup and LUT data adapted from GxEPD2_270c 1.6.7,
- * Jean-Marc Zingg, https://github.com/ZinggJM/GxEPD2.
+ * Command order follows the Waveshare Arduino epd2in7b V1 example.
+ * LUT source: Jean-Marc Zingg, https://github.com/ZinggJM/GxEPD2.
  */
 #include "panel.h"
 
@@ -98,6 +99,10 @@ uint32_t panel_test(void)
     delay_ms(170); // Reset release settling time from the Waveshare V1 example.
     if (!wait_for_level(false, 2000)) return 0xe1;
 
+    report(3);
+    if (!command_cycle(0x04, 5000)) return 0xe2;
+    CMD(0x00, 0xaf);
+    CMD(0x30, 0x3a);
     CMD(0x01, 0x03, 0x00, 0x2b, 0x2b, 0x09);
     CMD(0x06, 0x07, 0x07, 0x17);
     CMD(0xf8, 0x60, 0xa5);
@@ -105,10 +110,6 @@ uint32_t panel_test(void)
     CMD(0xf8, 0x90, 0x00);
     CMD(0xf8, 0x93, 0x2a);
     CMD(0xf8, 0x73, 0x41);
-    CMD(0x16, 0x00);
-    CMD(0x00, 0xaf);
-    CMD(0x30, 0x3a);
-    CMD(0x61, 0x00, 0xb0, 0x01, 0x08);
     CMD(0x82, 0x12);
     CMD(0x50, 0x87);
     bus_cmd(0x20, lut_20, sizeof(lut_20));
@@ -117,9 +118,9 @@ uint32_t panel_test(void)
     bus_cmd(0x23, lut_23, sizeof(lut_23));
     bus_cmd(0x24, lut_24, sizeof(lut_24));
 
-    report(3);
-    if (!command_cycle(0x04, 5000)) return 0xe2;
+    CMD(0x16, 0x00);
     report(4);
+    CMD(0x61, 0x00, 0xb0, 0x01, 0x08);
     write_plane(0x10, false);
     write_plane(0x13, true);
     report(5);

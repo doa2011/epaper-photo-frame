@@ -30,9 +30,46 @@ static bool cycle(uint32_t timeout){uint32_t start=500u;while(!busy_low()){if(st
 #endif
 void panel_bus_init(void){out(CS,true);out(DC,false);out(MOSI,false);out(SCK,false);out(RST,true);nrf_gpio_cfg_input(BUSY, NRF_GPIO_PIN_PULLUP);}
 static void spi(uint8_t v){for(uint8_t b=0;b<8u;++b){set(MOSI,(v&0x80u)!=0u);nrf_delay_us(1u);set(SCK,true);nrf_delay_us(1u);set(SCK,false);v<<=1;}}
-void bus_cmd(uint8_t c,const uint8_t*d,uint32_t n){set(DC,false);set(CS,false);spi(c);set(CS,true);if(n){set(DC,true);set(CS,false);while(n--)spi(*d++);set(CS,true);}}
-void bus_frame_begin(void){set(DC,true);set(CS,false);}
-void bus_frame_byte(uint8_t v){spi(v);}
+void bus_cmd(uint8_t command, const uint8_t *data, uint32_t size)
+{
+    set(DC, false);
+    set(CS, false);
+    spi(command);
+    set(CS, true);
+    if (size == 0u) return;
+#ifdef PANEL_397_DIAG
+    /* The SSD2677 reference sends configuration parameters one byte per CS. */
+    set(DC, true);
+    while (size--) {
+        set(CS, false);
+        spi(*data++);
+        set(CS, true);
+        nrf_delay_us(2u);
+    }
+#else
+    bus_frame_begin();
+    while (size--) bus_frame_byte(*data++);
+    bus_frame_end();
+#endif
+}
+void bus_frame_begin(void)
+{
+    set(DC, true);
+#ifndef PANEL_270C_DIAG
+    set(CS, false);
+#endif
+}
+void bus_frame_byte(uint8_t v)
+{
+#ifdef PANEL_270C_DIAG
+    set(CS, false);
+#endif
+    spi(v);
+#ifdef PANEL_270C_DIAG
+    set(CS, true);
+    nrf_delay_us(2u);
+#endif
+}
 void bus_frame_end(void){set(CS,true);}
 void panel_reset(void){set(RST,true);delay_ms(100u);set(RST,false);delay_ms(10u);set(RST,true);delay_ms(30u);}
 bool busy_low(void){return nrf_gpio_pin_read(BUSY) == 0u;}

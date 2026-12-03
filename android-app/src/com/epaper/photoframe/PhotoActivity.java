@@ -277,14 +277,53 @@ public final class PhotoActivity extends Activity {
         getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText(label, value));
     }
 
+    private enum DiagnosticPanel {
+        V1("WFT0190CZ22 · 2.7B V1 三色", FrameLink.DIAG_NAME, 0x43303732, "三色条"),
+        SSD2677("GDEM0397F81 · SSD2677 四色", "EPaper-397-Diag", 0x46373933, "四色条");
+
+        final String label, bleName, pattern;
+        final int tag;
+
+        DiagnosticPanel(String label, String bleName, int tag, String pattern) {
+            this.label = label;
+            this.bleName = bleName;
+            this.tag = tag;
+            this.pattern = pattern;
+        }
+    }
+
+    private DiagnosticPanel selectedPanel() {
+        return getPreferences(MODE_PRIVATE).getBoolean("diagnostics_ssd2677", false)
+                ? DiagnosticPanel.SSD2677 : DiagnosticPanel.V1;
+    }
+
+    private void choosePanel() {
+        DiagnosticPanel[] panels = DiagnosticPanel.values();
+        new AlertDialog.Builder(this)
+                .setTitle("选择要诊断的屏幕")
+                .setSingleChoiceItems(new String[]{panels[0].label, panels[1].label},
+                        selectedPanel().ordinal(), (dialog, position) -> {
+                            getPreferences(MODE_PRIVATE).edit()
+                                    .putBoolean("diagnostics_ssd2677", panels[position] == DiagnosticPanel.SSD2677)
+                                    .apply();
+                            dialog.dismiss();
+                            setStatus("已选择 " + panels[position].label, 0);
+                            showPage();
+                        })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
     private void showFrame(LinearLayout body) {
-        add(body, button("查询相框状态", true, () -> operate(1, null)), 10);
-        add(body, button("刷新四色条", false, () -> operate(2, null)), 16);
-        add(body, text("测试四色条会替换屏幕当前画面。", 13, MUTED, false), 16);
+        DiagnosticPanel panel = selectedPanel();
+        add(body, button("测试屏幕 · " + panel.label, true, this::choosePanel), 10);
+        add(body, text("请刷对应诊断固件。诊断模式不会接收照片。", 13, MUTED, false), 12);
+        add(body, button("读取诊断", false, () -> operate(3, null)), 10);
+        add(body, button("运行" + panel.pattern, false, () -> operate(4, null)), 10);
         add(body, button("接线与自检", false, this::showWiring), 10);
-        add(body, button("2.7B V1 · 读取诊断", false, () -> operate(3, null)), 10);
-        add(body, button("2.7B V1 · 运行三色条", false, () -> operate(4, null)), 10);
         add(body, button("复制当前状态", false, () -> copyText("相框状态", status)), 16);
+        add(body, button("查询普通相框状态", false, () -> operate(1, null)), 10);
+        add(body, button("普通相框 · 刷新四色条", false, () -> operate(2, null)), 10);
     }
 
     private boolean moveCrop(View view, MotionEvent event) {
@@ -386,6 +425,7 @@ public final class PhotoActivity extends Activity {
 
     private void operate(int action, byte[] frame) {
         if (busy) return;
+        DiagnosticPanel panel = selectedPanel();
         withBluetooth(() -> {
             var manager = getSystemService(BluetoothManager.class);
             BluetoothAdapter adapter = manager == null ? null : manager.getAdapter();
@@ -398,7 +438,7 @@ public final class PhotoActivity extends Activity {
             worker.execute(() -> {
                 try {
                     if (action >= 3) {
-                        runDiagnostic(adapter, action == 4);
+                        runDiagnostic(adapter, panel, action == 4);
                         return;
                     }
                     runPhotoOperation(adapter, action, frame);
@@ -436,14 +476,14 @@ public final class PhotoActivity extends Activity {
         }
     }
 
-    private void runDiagnostic(BluetoothAdapter adapter, boolean refresh) throws Exception {
-        var device = FrameLink.scan(adapter, FrameLink.DIAG_NAME, null, 12);
-        post(() -> setStatus("已找到 2.7B V1 诊断固件，正在连接…", 0));
+    private void runDiagnostic(BluetoothAdapter adapter, DiagnosticPanel panel, boolean refresh) throws Exception {
+        var device = FrameLink.scan(adapter, panel.bleName, null, 12);
+        post(() -> setStatus("已找到 " + panel.label + " 诊断固件，正在连接…", 0));
         int previousRun;
         try (FrameLink link = new FrameLink()) {
             link.connect(getApplicationContext(), device);
             Frame.Status before = link.query();
-            String details = describeDiagnostic(before);
+            String details = describeDiagnostic(panel, before);
             if (!refresh) {
                 post(() -> setStatus(details, 0));
                 return;
@@ -451,13 +491,13 @@ public final class PhotoActivity extends Activity {
             previousRun = before.sequence() >>> 8;
             link.colorBars();
         }
-        post(() -> setStatus("三色条已受理，正在等待相框恢复广播（最多 80 秒）…", 0));
+        post(() -> setStatus(panel.pattern + "已受理，正在等待相框恢复广播（最多 80 秒）…", 0));
         Thread.sleep(750);
         try (FrameLink link = new FrameLink()) {
-            var sameDevice = FrameLink.scan(adapter, FrameLink.DIAG_NAME, device.getAddress(), 80);
+            var sameDevice = FrameLink.scan(adapter, panel.bleName, device.getAddress(), 80);
             link.connect(getApplicationContext(), sameDevice);
             Frame.Status after = link.query();
-            String details = describeDiagnostic(after);
+            String details = describeDiagnostic(panel, after);
             if ((after.sequence() >>> 8) == previousRun) {
                 post(() -> setStatus("尚未读到本次结果，请再点「读取诊断」。\n" + details, 0));
             } else {
@@ -466,13 +506,13 @@ public final class PhotoActivity extends Activity {
         }
     }
 
-    private static String describeDiagnostic(Frame.Status status) throws IOException {
-        if (status.total() != 0x43303732) throw new IOException("设备未返回 2.7B V1 诊断数据");
+    private static String describeDiagnostic(DiagnosticPanel panel, Frame.Status status) throws IOException {
+        if (status.total() != panel.tag) throw new IOException("诊断固件与选中的屏型不匹配");
         int stage = status.sequence() & 255;
         int run = status.sequence() >>> 8;
         String message = switch (stage) {
-            case 1 -> "固件已启动，等待运行三色条";
-            case 7 -> "刷新流程已完成，请确认屏幕上有没有白、黑、红三条色带";
+            case 1 -> "固件已启动，等待运行" + panel.pattern;
+            case 7 -> "刷新流程已完成，请检查屏幕上的" + panel.pattern;
             case 0xe1 -> "复位后 BUSY 持续低电平";
             case 0xe2 -> "屏幕上电阶段 BUSY 时序异常，先查 CS、FPC 和 3.3 V";
             case 0xe3 -> "刷新阶段 BUSY 时序异常";
