@@ -28,7 +28,42 @@ public final class FrameTest {
         }
     }
 
+    private static void testPhotoTones() {
+        int[] tone = new int[PhotoTone.Control.values().length];
+        int[] original = {0xff404040, 0xffc0c0c0, 0xffc03020, 0xffffffff};
+        int[] pixels = original.clone();
+        PhotoTone.apply(pixels, tone);
+        assert Arrays.equals(original, pixels);
+
+        tone[PhotoTone.Control.BRIGHTNESS.ordinal()] = 30;
+        pixels[3] = 0;
+        PhotoTone.apply(pixels, tone);
+        assert (pixels[0] & 255) > 64 && (pixels[1] & 255) > 192;
+        assert pixels[3] == 0xffffffff;
+
+        Arrays.fill(tone, 0);
+        tone[PhotoTone.Control.SATURATION.ordinal()] = -100;
+        pixels = original.clone();
+        PhotoTone.apply(pixels, tone);
+        int gray = pixels[2] & 255;
+        assert pixels[2] == (0xff000000 | gray * 0x010101);
+
+        Arrays.fill(tone, 0);
+        tone[PhotoTone.Control.SHADOWS.ordinal()] = 50;
+        pixels = original.clone();
+        PhotoTone.apply(pixels, tone);
+        assert (pixels[0] & 255) - 64 > (pixels[1] & 255) - 192;
+
+        Arrays.fill(tone, 0);
+        tone[PhotoTone.Control.HIGHLIGHTS.ordinal()] = -50;
+        pixels = original.clone();
+        PhotoTone.apply(pixels, tone);
+        assert 192 - (pixels[1] & 255) > 64 - (pixels[0] & 255);
+        System.out.println("PASS: photo tone adjustment, neutral output and white padding");
+    }
+
     public static void main(String[] args) {
+        testPhotoTones();
         testAlgorithms(false);
         testAlgorithms(true);
         System.out.println("PASS: all three algorithms on both panel formats");

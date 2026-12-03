@@ -11,7 +11,7 @@ mkdir -p out
 work="$(mktemp -d "$PWD/out/build.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work"/{classes,dex,tests}
-javac --release 17 -d "$work/tests" src/com/epaper/photoframe/Frame.java tests/FrameTest.java
+javac --release 17 -d "$work/tests" src/com/epaper/photoframe/Frame.java src/com/epaper/photoframe/PhotoTone.java tests/FrameTest.java
 java -ea -cp "$work/tests" com.epaper.photoframe.FrameTest
 mapfile -d '' sources < <(find src -name '*.java' -print0)
 javac --release 17 -cp "$platform" -d "$work/classes" "${sources[@]}"

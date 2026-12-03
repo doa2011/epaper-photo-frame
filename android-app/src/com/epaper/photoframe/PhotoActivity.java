@@ -26,13 +26,17 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowManager;
+import android.widget.ArrayAdapter;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
+import android.widget.Spinner;
 import android.widget.TextView;
+import android.widget.AdapterView;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -56,6 +60,7 @@ public final class PhotoActivity extends Activity {
     private ProgressBar progressBar;
     private Bitmap source, preview;
     private byte[] imageData;
+    private final int[] photoTone = new int[PhotoTone.Control.values().length];
     private boolean busy, crop = true;
     private int page;
     private float zoom = 1f;
@@ -184,6 +189,7 @@ public final class PhotoActivity extends Activity {
             return;
         }
         add(body, button("算法 · " + photoAlgorithm().label, false, this::chooseAlgorithm), 8);
+        add(body, button("照片调整", false, this::editPhotoTone), 8);
         add(body, text(crop ? "单指拖动取景，双指捏合缩放" : "完整显示照片，空白区域填白", 13, MUTED, false), 12);
         LinearLayout edits = row();
         addWeighted(edits, button("旋转 90°", false, () -> {
@@ -490,6 +496,7 @@ public final class PhotoActivity extends Activity {
                         });
                 post(() -> {
                     source = decoded;
+                    Arrays.fill(photoTone, 0);
                     rotation = 0;
                     zoom = 1f;
                     cropX = cropY = .5f;
@@ -513,9 +520,13 @@ public final class PhotoActivity extends Activity {
     }
 
     private void drawComposition(Bitmap target) {
+        drawComposition(target, true);
+    }
+
+    private void drawComposition(Bitmap target, boolean whiteBackground) {
         DiagnosticPanel panel = selectedPanel();
         Canvas canvas = new Canvas(target);
-        canvas.drawColor(Color.WHITE);
+        if (whiteBackground) canvas.drawColor(Color.WHITE);
         float imageWidth = source.getWidth(), imageHeight = source.getHeight();
         float w = rotation % 180 == 0 ? imageWidth : imageHeight;
         float h = rotation % 180 == 0 ? imageHeight : imageWidth;
@@ -529,15 +540,125 @@ public final class PhotoActivity extends Activity {
         canvas.drawBitmap(source, null, new RectF(-dx, -dy, dx, dy), new Paint(Paint.FILTER_BITMAP_FLAG));
     }
 
+    private int[] compositionPixels(Bitmap target, int[] tone) {
+        drawComposition(target, PhotoTone.isNeutral(tone));
+        int width = target.getWidth(), height = target.getHeight();
+        int[] pixels = new int[width * height];
+        target.getPixels(pixels, 0, width, 0, 0, width, height);
+        return pixels;
+    }
+
+    private byte[] renderTones(Bitmap target, int[] pixels, int[] tone) {
+        PhotoTone.apply(pixels, tone);
+        byte[] packed = Frame.quantize(pixels, selectedPanel().tri(), photoAlgorithm());
+        int width = target.getWidth(), height = target.getHeight();
+        target.setPixels(pixels, 0, width, 0, 0, width, height);
+        return packed;
+    }
+
     private void updatePreview() {
         DiagnosticPanel panel = selectedPanel();
         Bitmap result = Bitmap.createBitmap(panel.width(), panel.height(), Bitmap.Config.ARGB_8888);
-        drawComposition(result);
-        int[] pixels = new int[panel.width() * panel.height()];
-        result.getPixels(pixels, 0, panel.width(), 0, 0, panel.width(), panel.height());
-        imageData = Frame.quantize(pixels, panel.tri(), photoAlgorithm());
-        result.setPixels(pixels, 0, panel.width(), 0, 0, panel.width(), panel.height());
+        imageData = renderTones(result, compositionPixels(result, photoTone), photoTone);
         preview = result;
+    }
+
+    private void editPhotoTone() {
+        if (busy || source == null) return;
+        int[] draft = photoTone.clone();
+        int[] neutral = new int[draft.length];
+        DiagnosticPanel panel = selectedPanel();
+        Bitmap sample = Bitmap.createBitmap(panel.width(), panel.height(), Bitmap.Config.ARGB_8888);
+        // Cache the crop at the panel's resolution so only tone and dithering run during edits.
+        int[] original = compositionPixels(sample, neutral);
+        sample.eraseColor(Color.TRANSPARENT);
+        drawComposition(sample, false);
+        int[] foreground = new int[original.length];
+        sample.getPixels(foreground, 0, panel.width(), 0, 0, panel.width(), panel.height());
+        int[] pixels = new int[original.length];
+
+        LinearLayout content = column();
+        content.setPadding(dp(20), 0, dp(20), dp(8));
+        ImageView image = new ImageView(this);
+        image.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        image.setContentDescription("调整后的墨水屏预览");
+        content.addView(image, new LinearLayout.LayoutParams(-1, dp(144)));
+
+        CheckBox compare = new CheckBox(this);
+        compare.setText("查看调整前");
+        content.addView(compare);
+
+        PhotoTone.Control[] controls = PhotoTone.Control.values();
+        String[] names = Arrays.stream(controls).map(control -> control.label).toArray(String[]::new);
+        Spinner selector = new Spinner(this);
+        ArrayAdapter<String> options = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, names);
+        options.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        selector.setAdapter(options);
+        content.addView(selector, new LinearLayout.LayoutParams(-1, dp(48)));
+        TextView valueLabel = text("", 14, INK, true);
+        content.addView(valueLabel);
+        SeekBar slider = new SeekBar(this);
+        slider.setMax(200);
+        content.addView(slider, new LinearLayout.LayoutParams(-1, dp(48)));
+
+        Runnable refresh = () -> {
+            int[] tone = compare.isChecked() ? neutral : draft;
+            System.arraycopy(PhotoTone.isNeutral(tone) ? original : foreground, 0, pixels, 0, pixels.length);
+            renderTones(sample, pixels, tone);
+            image.setImageBitmap(sample);
+            image.invalidate();
+        };
+        Runnable syncSlider = () -> {
+            int index = Math.max(0, selector.getSelectedItemPosition());
+            slider.setContentDescription(names[index]);
+            slider.setProgress(100 + draft[index]);
+            valueLabel.setText(names[index] + " " + draft[index]);
+        };
+        selector.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                syncSlider.run();
+            }
+            @Override public void onNothingSelected(AdapterView<?> parent) {}
+        });
+        slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
+                if (!fromUser) return;
+                int index = Math.max(0, selector.getSelectedItemPosition());
+                draft[index] = progress - 100;
+                valueLabel.setText(names[index] + " " + draft[index]);
+                image.removeCallbacks(refresh);
+                image.postDelayed(refresh, 85);
+            }
+            @Override public void onStartTrackingTouch(SeekBar bar) {
+                compare.setChecked(false);
+            }
+            @Override public void onStopTrackingTouch(SeekBar bar) {
+                image.removeCallbacks(refresh);
+                refresh.run();
+            }
+        });
+        compare.setOnCheckedChangeListener((button, checked) -> refresh.run());
+        add(content, button("重置全部调整", false, () -> {
+            Arrays.fill(draft, 0);
+            compare.setChecked(false);
+            syncSlider.run();
+            refresh.run();
+        }), 8);
+        syncSlider.run();
+        refresh.run();
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(content);
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("照片调整")
+                .setView(scroll)
+                .setNegativeButton("取消", null)
+                .setPositiveButton("应用", (ignored, which) -> {
+                    System.arraycopy(draft, 0, photoTone, 0, draft.length);
+                    render();
+                })
+                .create();
+        dialog.setOnDismissListener(ignored -> image.removeCallbacks(refresh));
+        dialog.show();
     }
 
     private void operate(int action, byte[] frame) {
