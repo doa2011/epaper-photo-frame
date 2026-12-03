@@ -13,29 +13,99 @@ final class Frame {
     static final int TRI_SIZE = 2 * TRI_PLANE;
     private static final int[] TRI_COLORS = {COLORS[0], COLORS[1], COLORS[3]};
 
+    enum Algorithm {
+        DIRECT("清晰色块"), BAYER("有序抖动"), FLOYD_STEINBERG("照片细节 · Floyd–Steinberg");
+
+        final String label;
+        Algorithm(String label) { this.label = label; }
+    }
+
+    private static final int[] BAYER_4X4 = {
+            0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5
+    };
+
+    static byte[] quantize(int[] pixels) {
+        return quantize(pixels, false);
+    }
+
     static byte[] quantize(int[] pixels, boolean tri) {
-        if (!tri) return quantize(pixels);
-        if (pixels.length != TRI_WIDTH * TRI_HEIGHT) throw new IllegalArgumentException("Invalid tri-color dimensions");
-        byte[] packed = new byte[TRI_SIZE];
+        return quantize(pixels, tri, Algorithm.DIRECT);
+    }
+
+    static byte[] quantize(int[] pixels, boolean tri, Algorithm algorithm) {
+        int width = tri ? TRI_WIDTH : WIDTH;
+        int height = tri ? TRI_HEIGHT : HEIGHT;
+        if (pixels.length != width * height) throw new IllegalArgumentException("Invalid frame dimensions");
+        int[] palette = tri ? TRI_COLORS : COLORS;
+        byte[] packed = new byte[tri ? TRI_SIZE : SIZE];
+
+        if (algorithm == Algorithm.FLOYD_STEINBERG) {
+            diffuse(pixels, packed, width, height, palette, tri);
+            return packed;
+        }
         for (int i = 0; i < pixels.length; i++) {
-            int code = nearest(pixels[i], TRI_COLORS);
-            pixels[i] = TRI_COLORS[code];
-            int mask = 0x80 >>> (i % 8);
-            if (code == 0) packed[i / 8] |= (byte) mask;
-            else if (code == 2) packed[TRI_PLANE + i / 8] |= (byte) mask;
+            int pixel = pixels[i];
+            int code = nearest(pixel, palette);
+            if (algorithm == Algorithm.BAYER && pixel != palette[code]) {
+                int x = i % width, y = i / width;
+                int delta = (BAYER_4X4[(y & 3) * 4 + (x & 3)] * 2 - 15) * 5;
+                code = nearest(rgb(((pixel >> 16) & 255) + delta,
+                        ((pixel >> 8) & 255) + delta, (pixel & 255) + delta), palette);
+            }
+            store(pixels, packed, i, code, palette, tri);
         }
         return packed;
     }
 
-    static byte[] quantize(int[] pixels) {
-        if (pixels.length != WIDTH * HEIGHT) throw new IllegalArgumentException("Invalid frame dimensions");
-        byte[] packed = new byte[SIZE];
-        for (int i = 0; i < pixels.length; i++) {
-            int code = nearest(pixels[i], COLORS);
-            pixels[i] = COLORS[code];
-            packed[i / 4] |= (byte) (code << (6 - 2 * (i % 4)));
+    private static void diffuse(int[] pixels, byte[] packed, int width, int height, int[] palette, boolean tri) {
+        // One pixel of padding on either side absorbs error outside each row.
+        int[] current = new int[(width + 2) * 3], next = new int[current.length];
+        for (int y = 0; y < height; y++) {
+            int step = (y & 1) == 0 ? 1 : -1;
+            for (int x = step == 1 ? 0 : width - 1; x >= 0 && x < width; x += step) {
+                int offset = (x + 1) * 3;
+                int index = y * width + x;
+                int original = pixels[index];
+                int adjusted = rgb(((original >> 16) & 255) + current[offset] / 16,
+                        ((original >> 8) & 255) + current[offset + 1] / 16,
+                        (original & 255) + current[offset + 2] / 16);
+                int code = nearest(adjusted, palette);
+                int output = palette[code];
+                store(pixels, packed, index, code, palette, tri);
+                for (int channel = 0; channel < 3; channel++) {
+                    int shift = 16 - channel * 8;
+                    int error = ((adjusted >> shift) & 255) - ((output >> shift) & 255);
+                    int pos = offset + channel;
+                    current[pos + step * 3] += error * 7;
+                    next[pos - step * 3] += error * 3;
+                    next[pos] += error * 5;
+                    next[pos + step * 3] += error;
+                }
+            }
+            int[] previous = current;
+            current = next;
+            next = previous;
+            java.util.Arrays.fill(next, 0);
         }
-        return packed;
+    }
+
+    private static int rgb(int red, int green, int blue) {
+        return 0xff000000 | (clamp(red) << 16) | (clamp(green) << 8) | clamp(blue);
+    }
+
+    private static int clamp(int component) {
+        return Math.max(0, Math.min(255, component));
+    }
+
+    private static void store(int[] pixels, byte[] packed, int index, int code, int[] palette, boolean tri) {
+        pixels[index] = palette[code];
+        if (tri) {
+            int mask = 0x80 >>> (index % 8);
+            if (code == 0) packed[index / 8] |= (byte) mask;
+            else if (code == 2) packed[TRI_PLANE + index / 8] |= (byte) mask;
+        } else {
+            packed[index / 4] |= (byte) (code << (6 - 2 * (index % 4)));
+        }
     }
 
     static int[] unpack(byte[] frame) {

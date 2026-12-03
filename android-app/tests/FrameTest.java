@@ -3,7 +3,35 @@ package com.epaper.photoframe;
 import java.util.Arrays;
 
 public final class FrameTest {
+    private static void testAlgorithms(boolean tri) {
+        int width = tri ? Frame.TRI_WIDTH : Frame.WIDTH;
+        int height = tri ? Frame.TRI_HEIGHT : Frame.HEIGHT;
+        int[] gradient = new int[width * height];
+        for (int i = 0; i < gradient.length; i++) {
+            int gray = i % width * 255 / (width - 1);
+            gradient[i] = 0xff000000 | gray * 0x010101;
+        }
+        byte[] direct = Frame.quantize(gradient.clone(), tri);
+        for (Frame.Algorithm algorithm : Frame.Algorithm.values()) {
+            int[] preview = gradient.clone();
+            byte[] packed = Frame.quantize(preview, tri, algorithm);
+            assert packed.length == (tri ? Frame.TRI_SIZE : Frame.SIZE);
+            assert Arrays.equals(preview, Frame.unpack(packed));
+            assert Arrays.equals(packed, Frame.quantize(gradient.clone(), tri, algorithm));
+            if (algorithm != Frame.Algorithm.DIRECT) assert !Arrays.equals(direct, packed);
+            for (int color : Frame.COLORS) {
+                if (tri && color == Frame.COLORS[2]) continue;
+                int[] solid = new int[gradient.length];
+                Arrays.fill(solid, color);
+                assert Arrays.equals(Frame.quantize(solid.clone(), tri), Frame.quantize(solid, tri, algorithm));
+            }
+        }
+    }
+
     public static void main(String[] args) {
+        testAlgorithms(false);
+        testAlgorithms(true);
+        System.out.println("PASS: all three algorithms on both panel formats");
         int[] pixels = new int[Frame.WIDTH * Frame.HEIGHT];
         Arrays.fill(pixels, Frame.COLORS[0]);
         System.arraycopy(Frame.COLORS, 0, pixels, 0, Frame.COLORS.length);

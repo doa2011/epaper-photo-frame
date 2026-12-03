@@ -139,6 +139,25 @@ public final class PhotoActivity extends Activity {
         updateStatus();
     }
 
+    private Frame.Algorithm photoAlgorithm() {
+        int option = getPreferences(MODE_PRIVATE).getInt("photo_algorithm", 0);
+        return Frame.Algorithm.values()[option];
+    }
+
+    private void chooseAlgorithm() {
+        Frame.Algorithm[] algorithms = Frame.Algorithm.values();
+        String[] labels = java.util.Arrays.stream(algorithms).map(value -> value.label).toArray(String[]::new);
+        new AlertDialog.Builder(this)
+                .setTitle("墨水屏转换算法")
+                .setSingleChoiceItems(labels, photoAlgorithm().ordinal(), (dialog, index) -> {
+                    getPreferences(MODE_PRIVATE).edit().putInt("photo_algorithm", index).apply();
+                    dialog.dismiss();
+                    render();
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
     private void showPhoto(LinearLayout body) {
         add(body, button("屏幕 · " + selectedPanel().label, false, this::choosePanel), 12);
         if (preview == null) {
@@ -160,6 +179,7 @@ public final class PhotoActivity extends Activity {
             add(body, button("从手机相册选图", false, this::pick), 16);
             return;
         }
+        add(body, button("算法 · " + photoAlgorithm().label, false, this::chooseAlgorithm), 8);
         if (crop && !busy) image.setOnTouchListener((view, event) -> moveCrop(view, event));
         add(body, text(crop ? "拖动预览调整裁剪位置" : "完整保留画面，空白区域填白", 13, MUTED, false), 14);
         LinearLayout edits = row();
@@ -441,7 +461,7 @@ public final class PhotoActivity extends Activity {
         canvas.drawBitmap(source, null, new RectF(-dx, -dy, dx, dy), new Paint(Paint.FILTER_BITMAP_FLAG));
         int[] pixels = new int[panel.width() * panel.height()];
         result.getPixels(pixels, 0, panel.width(), 0, 0, panel.width(), panel.height());
-        imageData = Frame.quantize(pixels, panel.tri());
+        imageData = Frame.quantize(pixels, panel.tri(), photoAlgorithm());
         result.setPixels(pixels, 0, panel.width(), 0, 0, panel.width(), panel.height());
         preview = result;
     }
