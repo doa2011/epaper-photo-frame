@@ -26,7 +26,6 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowManager;
-import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.ImageView;
@@ -34,9 +33,7 @@ import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
-import android.widget.Spinner;
 import android.widget.TextView;
-import android.widget.AdapterView;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -588,18 +585,18 @@ public final class PhotoActivity extends Activity {
         compare.setText("查看调整前");
         content.addView(compare);
 
-        PhotoTone.Control[] controls = PhotoTone.Control.values();
-        String[] names = Arrays.stream(controls).map(control -> control.label).toArray(String[]::new);
-        Spinner selector = new Spinner(this);
-        ArrayAdapter<String> options = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, names);
-        options.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
-        selector.setAdapter(options);
-        content.addView(selector, new LinearLayout.LayoutParams(-1, dp(48)));
-        TextView valueLabel = text("", 14, INK, true);
-        content.addView(valueLabel);
-        SeekBar slider = new SeekBar(this);
-        slider.setMax(200);
-        content.addView(slider, new LinearLayout.LayoutParams(-1, dp(48)));
+        LinearLayout controls = column();
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(controls);
+        int windowHeight = getResources().getConfiguration().screenHeightDp;
+        if (windowHeight >= 460) {
+            // Reserve a fixed preview above the scrollable sliders on portrait-size windows.
+            content.addView(scroll, new LinearLayout.LayoutParams(-1, dp(Math.min(405, windowHeight - 300))));
+        } else {
+            // Keep the full editor reachable in landscape and short split-screen windows.
+            scroll.removeView(controls);
+            content.addView(controls);
+        }
 
         Runnable refresh = () -> {
             int[] tone = compare.isChecked() ? neutral : draft;
@@ -608,56 +605,72 @@ public final class PhotoActivity extends Activity {
             image.setImageBitmap(sample);
             image.invalidate();
         };
-        Runnable syncSlider = () -> {
-            int index = Math.max(0, selector.getSelectedItemPosition());
-            slider.setContentDescription(names[index]);
-            slider.setProgress(100 + draft[index]);
-            valueLabel.setText(names[index] + " " + draft[index]);
+        Runnable previewUpdate = () -> {
+            image.setTag(null);
+            refresh.run();
         };
-        selector.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
-            @Override public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
-                syncSlider.run();
-            }
-            @Override public void onNothingSelected(AdapterView<?> parent) {}
-        });
-        slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
-                if (!fromUser) return;
-                int index = Math.max(0, selector.getSelectedItemPosition());
-                draft[index] = progress - 100;
-                valueLabel.setText(names[index] + " " + draft[index]);
-                image.removeCallbacks(refresh);
-                image.postDelayed(refresh, 85);
-            }
-            @Override public void onStartTrackingTouch(SeekBar bar) {
-                compare.setChecked(false);
-            }
-            @Override public void onStopTrackingTouch(SeekBar bar) {
-                image.removeCallbacks(refresh);
-                refresh.run();
-            }
-        });
+        PhotoTone.Control[] options = PhotoTone.Control.values();
+        SeekBar[] sliders = new SeekBar[options.length];
+        TextView[] values = new TextView[options.length];
+        for (PhotoTone.Control option : options) {
+            int index = option.ordinal();
+            TextView label = text(option.label + " " + draft[index], 14, INK, true);
+            values[index] = label;
+            controls.addView(label);
+            SeekBar slider = new SeekBar(this);
+            sliders[index] = slider;
+            slider.setContentDescription(option.label);
+            slider.setMax(200);
+            slider.setProgress(100 + draft[index]);
+            controls.addView(slider, new LinearLayout.LayoutParams(-1, dp(44)));
+            slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+                @Override public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
+                    if (!fromUser) return;
+                    draft[index] = progress - 100;
+                    label.setText(option.label + " " + draft[index]);
+                    compare.setChecked(false);
+                    // Coalesce input events while still updating during a continuous drag.
+                    if (image.getTag() == null) {
+                        image.setTag(previewUpdate);
+                        image.postDelayed(previewUpdate, 85);
+                    }
+                }
+                @Override public void onStartTrackingTouch(SeekBar bar) {}
+                @Override public void onStopTrackingTouch(SeekBar bar) {
+                    image.removeCallbacks(previewUpdate);
+                    image.setTag(null);
+                    refresh.run();
+                }
+            });
+        }
         compare.setOnCheckedChangeListener((button, checked) -> refresh.run());
-        add(content, button("重置全部调整", false, () -> {
+        add(controls, button("重置全部调整", false, () -> {
             Arrays.fill(draft, 0);
+            for (PhotoTone.Control option : options) {
+                int index = option.ordinal();
+                sliders[index].setProgress(100);
+                values[index].setText(option.label + " 0");
+            }
             compare.setChecked(false);
-            syncSlider.run();
             refresh.run();
         }), 8);
-        syncSlider.run();
         refresh.run();
-        ScrollView scroll = new ScrollView(this);
-        scroll.addView(content);
+        View editor = content;
+        if (windowHeight < 460) {
+            ScrollView compact = new ScrollView(this);
+            compact.addView(content);
+            editor = compact;
+        }
         AlertDialog dialog = new AlertDialog.Builder(this)
                 .setTitle("照片调整")
-                .setView(scroll)
+                .setView(editor)
                 .setNegativeButton("取消", null)
                 .setPositiveButton("应用", (ignored, which) -> {
                     System.arraycopy(draft, 0, photoTone, 0, draft.length);
                     render();
                 })
                 .create();
-        dialog.setOnDismissListener(ignored -> image.removeCallbacks(refresh));
+        dialog.setOnDismissListener(ignored -> image.removeCallbacks(previewUpdate));
         dialog.show();
     }
 
