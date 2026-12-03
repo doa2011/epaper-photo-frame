@@ -57,10 +57,16 @@ void Reset_Handler(void){
         while(ticks<150 && !get(TRIGGER)){delay_ms(20);ticks++;}
         if(ticks==150 && !get(TRIGGER)) {str("DFU: reset to bootloader OTA\r\n");ota_reset();}
     }
+#ifdef PANEL_270C
+    str("WFT0190CZ22 / 2.7B V1 diagnostic\r\n");
+#endif
     report(1);str("READY: momentarily ground P0.29 to start one refresh\r\n");
     while(!get(TRIGGER))delay_ms(20); /* require released first */
     for(;;){if(!get(TRIGGER)){delay_ms(50);if(!get(TRIGGER))break;}delay_ms(20);}
     out(CS,1);out(DC,0);out(MOSI,0);out(SCK,0);out(RST,1);in(BUSY,0);
+#ifdef PANEL_270C
+    in(BUSY,3);
+#endif
     uint32_t result=panel_test();report(result);
     if(result==7)str("DONE: inspect physical colors\r\n");else str("FAIL: stop, check wiring and power; do not retry automatically\r\n");
     for(;;)__asm volatile("wfe");

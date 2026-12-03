@@ -86,3 +86,13 @@ bash build.sh
 - Panel data: https://www.good-display.com/product/577.html
 
 源代码 GPL-3.0-or-later。此为诊断固件，实机验收前不作为量产固件。
+
+## WFT0190CZ22 / Waveshare 2.7B V1 三色诊断
+
+执行 `bash build_270c.sh`（需要 ARM GNU Toolchain、宿主 C 编译器和 Python），产物为 `out/270c/xiao-sense-wft0190cz22-test.uf2`。这是 XIAO nRF52840 Sense / S140 7.3.0 的 USB 应用区测试镜像。GxEPD2_270c（IL91874、176×264、BUSY 低有效）路径发送完整黑、红两个 5,808 字节平面，显示白、黑、红测试条。驱动命令与波形适用于 2.7B V1。
+
+沿用 D8/SCK、D10/MOSI、D1/RST、D9/DC、D7/CS、D0/BUSY，驱动板使用 3.3 V 并共地。24 针排线的电气兼容性、Pin 1、接触面及实际 CSB 连线应先核对。九针板若确认 CS1 连到屏幕 CSB，则 D7 接 CS1，未用的 CS2 留空。
+
+刷完重启，上电后短接 D3 到 GND 约 0.1–0.3 秒后松开，执行一次刷新。再次测试先复位。D6 为 9600 8N1 的 UART TX。0x07 为驱动流程完成；0xE1 为复位后 BUSY 未释放；0xE2/0xE3/0xE4 为上电、刷新、关电阶段未观察到预期 BUSY 往返。此测试镜像无需手机或传图，刷回原 V0.5 UF2 可恢复相册 BLE。
+
+参考 [GxEPD2_270c](https://github.com/ZinggJM/GxEPD2/blob/1.6.7/src/epd3c/GxEPD2_270c.cpp) 和 [Waveshare 2.7B V1 示例](https://github.com/waveshareteam/e-Paper/tree/master/Arduino/epd2in7b)。
