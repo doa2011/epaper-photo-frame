@@ -48,12 +48,15 @@ final class FrameLink implements AutoCloseable {
         var matches = new LinkedBlockingQueue<ScanResult>();
         var failure = new java.util.concurrent.atomic.AtomicInteger();
         var callback = new ScanCallback() {
-            @Override public void onScanResult(int type, ScanResult result) { matches.offer(result); }
+            @Override public void onScanResult(int type, ScanResult result) {
+                var record = result.getScanRecord();
+                if (record != null && name.equals(record.getDeviceName())) matches.offer(result);
+            }
             @Override public void onScanFailed(int error) { failure.set(error); }
         };
-        var filter = new ScanFilter.Builder().setDeviceName(name);
+        var filter = new ScanFilter.Builder();
         if (address != null) filter.setDeviceAddress(address);
-        scanner.startScan(List.of(filter.build()),
+        scanner.startScan(address == null ? List.of() : List.of(filter.build()),
                 new ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build(),
                 callback);
         try {

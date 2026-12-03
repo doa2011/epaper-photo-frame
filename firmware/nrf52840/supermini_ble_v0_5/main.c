@@ -49,7 +49,7 @@ static uint8_t m_frame[EPD_FRAME_BYTES];
 static epd_transfer_t m_transfer;
 static uint8_t m_status_packet[EPD_STATUS_PACKET_LEN];
 static bool m_button_latched,m_frame_validated;
-static uint32_t m_led_ticks;
+
 static ble_uuid_t m_adv_uuids[]={{BLE_UUID_NUS_SERVICE,BLE_UUID_TYPE_VENDOR_BEGIN}};
 static void ble_evt_handler(ble_evt_t const *event,void *context);
 NRF_SDH_BLE_OBSERVER(m_ble_observer,APP_BLE_OBSERVER_PRIO,ble_evt_handler,NULL);
@@ -86,6 +86,8 @@ void report(uint32_t stage)
     uart_puts("\r\n");
 }
 
+static void led_rgb(bool r, bool g, bool b);
+
 void app_error_fault_handler(uint32_t id, uint32_t pc, uint32_t info)
 {
     uart_puts("FAULT id=0x");
@@ -101,19 +103,39 @@ void app_error_fault_handler(uint32_t id, uint32_t pc, uint32_t info)
         uart_hex(error->line_num, 4u);
     }
     uart_puts("\r\n");
-    nrf_gpio_pin_clear(PIN_LED_RED);
     for (;;)
     {
-        __WFE();
+        led_rgb(true, false, false);
+        nrf_delay_ms(160u);
+        led_rgb(false, false, false);
+        nrf_delay_ms(160u);
+        led_rgb(true, false, false);
+        nrf_delay_ms(160u);
+        led_rgb(false, false, false);
+        nrf_delay_ms(700u);
     }
 }
 
 static void uart_init(void){nrf_gpio_cfg_output(PIN_UART_TX);nrf_gpio_pin_set(PIN_UART_TX);}
 static void led_rgb(bool r,bool g,bool b){nrf_gpio_pin_write(PIN_LED_RED,r?0u:1u);nrf_gpio_pin_write(PIN_LED_GREEN,g?0u:1u);nrf_gpio_pin_write(PIN_LED_BLUE,b?0u:1u);}
 static void led_init(void){nrf_gpio_cfg_output(PIN_LED_RED);nrf_gpio_cfg_output(PIN_LED_GREEN);nrf_gpio_cfg_output(PIN_LED_BLUE);led_rgb(false,false,false);}
-static void led_update(void){if(m_display_pending||m_test_pending)led_rgb(true,false,false);else if(m_transfer.active)led_rgb(true,true,false);else if(m_conn_handle!=BLE_CONN_HANDLE_INVALID)led_rgb(false,true,false);else if(m_adv_on)led_rgb(false,false,((m_led_ticks/25u)&1u)==0u);else led_rgb(false,false,false);}
+static void led_update(void)
+{
+    if (m_display_pending || m_test_pending) led_rgb(true, false, true);
+    else if (m_transfer.active) led_rgb(true, true, false);
+    else if (m_conn_handle != BLE_CONN_HANDLE_INVALID) led_rgb(false, true, false);
+    else if (m_adv_on) led_rgb(false, false, true);
+}
+
+static void led_result(bool success)
+{
+    led_rgb(!success, success, false);
+    nrf_delay_ms(600u);
+}
+
 static void ota_reset(void)
 {
+    led_rgb(false, true, true);
     uart_puts("DFU: GPREGRET 0xA8, reset to factory bootloader\r\n");
     if (nrf_sdh_is_enabled())
     {
@@ -208,15 +230,21 @@ static void status_notify(void)
 }
 static void ble_evt_handler(ble_evt_t const*event,void*context){(void)context;switch(event->header.evt_id){case BLE_GAP_EVT_CONNECTED:m_adv_on=false;m_conn_handle=event->evt.gap_evt.conn_handle;m_notify_enabled=false;m_status_pending=false;m_disconnect_requested=false;uart_puts("BLE connected\r\n");break;case BLE_GAP_EVT_DISCONNECTED:m_conn_handle=BLE_CONN_HANDLE_INVALID;m_notify_enabled=false;m_disconnect_requested=false;if(m_transfer.active)epd_transfer_abort(&m_transfer);uart_puts("BLE disconnected\r\n");break;case BLE_GAP_EVT_SEC_PARAMS_REQUEST:APP_ERROR_CHECK(sd_ble_gap_sec_params_reply(m_conn_handle,BLE_GAP_SEC_STATUS_PAIRING_NOT_SUPP,NULL,NULL));break;case BLE_GATTS_EVT_SYS_ATTR_MISSING:APP_ERROR_CHECK(sd_ble_gatts_sys_attr_set(m_conn_handle,NULL,0u,0u));break;case BLE_GAP_EVT_PHY_UPDATE_REQUEST:{ble_gap_phys_t phys={BLE_GAP_PHY_AUTO,BLE_GAP_PHY_AUTO};APP_ERROR_CHECK(sd_ble_gap_phy_update(event->evt.gap_evt.conn_handle,&phys));}break;case BLE_GATTS_EVT_TIMEOUT:case BLE_GATTC_EVT_TIMEOUT:APP_ERROR_CHECK(sd_ble_gap_disconnect(m_conn_handle,BLE_HCI_REMOTE_USER_TERMINATED_CONNECTION));break;default:break;}}
 static void button_poll(void){bool pressed=nrf_gpio_pin_read(PIN_TRIGGER)==0u;if(!pressed)m_button_latched=false;else if(!m_button_latched){m_button_latched=true;if(!m_transfer.active&&!m_display_pending&&!m_dfu_pending)m_test_pending=true;}}
-static void process_display_request(void){if(m_display_pending&&!m_frame_validated){if(!epd_transfer_validate(&m_transfer)){m_display_pending=false;m_status_pending=true;return;}m_frame_validated=true;m_status_pending=true;}if(m_conn_handle!=BLE_CONN_HANDLE_INVALID){if(m_status_pending&&m_notify_enabled){status_notify();if(m_status_pending)return;nrf_delay_ms(120u);}if(!m_disconnect_requested){uint32_t err=sd_ble_gap_disconnect(m_conn_handle,BLE_HCI_REMOTE_USER_TERMINATED_CONNECTION);if(err==NRF_SUCCESS)m_disconnect_requested=true;}return;}if(m_adv_on){(void)sd_ble_gap_adv_stop(m_advertising.adv_handle);m_adv_on=false;}if(m_display_pending){m_transfer.state=EPD_STATE_REFRESHING;uart_puts("Image CRC verified; refreshing GDEM0397F81\r\n");led_rgb(true,false,false);uint32_t result=panel_refresh_frame(m_frame);report(result);epd_transfer_mark_displayed(&m_transfer,result==7u);m_display_pending=false;m_frame_validated=false;}else if(m_test_pending){uart_puts("Running panel bar test\r\n");led_rgb(true,false,false);uint32_t result=panel_test();report(result);epd_transfer_mark_displayed(&m_transfer,result==7u);m_test_pending=false;}m_disconnect_requested=false;APP_ERROR_CHECK(ble_advertising_start(&m_advertising,BLE_ADV_MODE_FAST));m_adv_on=true;}
-void assert_nrf_callback(uint16_t line,const uint8_t*file){(void)line;(void)file;NVIC_SystemReset();}
+static void process_display_request(void){if(m_display_pending&&!m_frame_validated){if(!epd_transfer_validate(&m_transfer)){m_display_pending=false;m_status_pending=true;return;}m_frame_validated=true;m_status_pending=true;}if(m_conn_handle!=BLE_CONN_HANDLE_INVALID){if(m_status_pending&&m_notify_enabled){status_notify();if(m_status_pending)return;nrf_delay_ms(120u);}if(!m_disconnect_requested){uint32_t err=sd_ble_gap_disconnect(m_conn_handle,BLE_HCI_REMOTE_USER_TERMINATED_CONNECTION);if(err==NRF_SUCCESS)m_disconnect_requested=true;}return;}if(m_adv_on){(void)sd_ble_gap_adv_stop(m_advertising.adv_handle);m_adv_on=false;}if(m_display_pending){m_transfer.state=EPD_STATE_REFRESHING;uart_puts("Image CRC verified; refreshing GDEM0397F81\r\n");led_rgb(true,false,true);uint32_t result=panel_refresh_frame(m_frame);report(result);epd_transfer_mark_displayed(&m_transfer,result==7u);led_result(result==7u);m_display_pending=false;m_frame_validated=false;}else if(m_test_pending){uart_puts("Running panel bar test\r\n");led_rgb(true,false,true);uint32_t result=panel_test();report(result);epd_transfer_mark_displayed(&m_transfer,result==7u);led_result(result==7u);m_test_pending=false;}m_disconnect_requested=false;APP_ERROR_CHECK(ble_advertising_start(&m_advertising,BLE_ADV_MODE_FAST));m_adv_on=true;}
+void assert_nrf_callback(uint16_t line,const uint8_t*file){(void)line;(void)file;app_error_fault_handler(NRF_FAULT_ID_SDK_ASSERT,0u,0u);}
 int main(void)
 {
-    uart_init();
     led_init();
+    led_rgb(true, false, false);
+    nrf_delay_ms(180u);
+    led_rgb(false, true, false);
+    nrf_delay_ms(180u);
+    led_rgb(false, false, true);
+    nrf_delay_ms(180u);
+    led_rgb(true, true, false);
+    uart_init();
     nrf_gpio_cfg_input(PIN_TRIGGER, NRF_GPIO_PIN_PULLUP);
     m_button_latched = nrf_gpio_pin_read(PIN_TRIGGER) == 0u;
-    led_rgb(false, true, false);
     uart_puts("\r\nE-Paper PhotoFrame V0.5 boot\r\n");
     bootloader_request_check();
     panel_bus_init();
@@ -228,6 +256,7 @@ int main(void)
     services_init();
     advertising_init();
     APP_ERROR_CHECK(ble_advertising_start(&m_advertising, BLE_ADV_MODE_FAST));
+    led_update();
     uart_puts("READY: BLE " DEVICE_NAME "\r\n");
 
     for (;;)
@@ -250,7 +279,6 @@ int main(void)
         }
         status_notify();
         led_update();
-        ++m_led_ticks;
         nrf_delay_ms(10u);
         __WFE();
     }
