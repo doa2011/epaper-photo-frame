@@ -60,6 +60,23 @@ public final class PhotoActivity extends Activity {
     private final int[] photoTone = new int[PhotoTone.Control.values().length];
     private boolean busy, crop = true;
     private int page;
+    private enum EditTool { CROP, STYLE, TONE }
+    private EditTool editTool = EditTool.CROP;
+
+    private enum PhotoStyle {
+        NATURAL("自然", new int[]{0, 0, 0, 0, 0, 0}),
+        WARM("暖调", new int[]{6, 0, 12, 34, 7, 0}),
+        MONO("黑白", new int[]{0, 12, -100, 0, 0, 0}),
+        CONTRAST("高反差", new int[]{0, 32, 16, 0, 0, 0});
+
+        final String label;
+        final int[] tone;
+
+        PhotoStyle(String label, int[] tone) {
+            this.label = label;
+            this.tone = tone;
+        }
+    }
     private float zoom = 1f;
     private int rotation, progress;
     private static final float MAX_ZOOM = 8f;
@@ -179,14 +196,44 @@ public final class PhotoActivity extends Activity {
         image.setContentDescription("墨水屏预览");
         image.setAdjustViewBounds(true);
         image.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        body.addView(image, new LinearLayout.LayoutParams(-1, -2));
+        int previewHeight = Math.min(280, Math.max(145,
+                getResources().getConfiguration().screenHeightDp / 3));
+        body.addView(image, new LinearLayout.LayoutParams(-1, dp(previewHeight)));
         if (source == null) {
             add(body, button("重新发送", true, () -> operate(0, imageData)), 10);
             add(body, button("从手机相册选图", false, this::pick), 16);
             return;
         }
-        add(body, button("算法 · " + photoAlgorithm().label, false, this::chooseAlgorithm), 8);
-        add(body, button("照片调整", false, this::editPhotoTone), 8);
+        LinearLayout tools = row();
+        addEditTool(tools, "构图", EditTool.CROP);
+        addEditTool(tools, "风格", EditTool.STYLE);
+        addEditTool(tools, "调色", EditTool.TONE);
+        add(body, tools, 12);
+
+        if (editTool == EditTool.CROP) showCropControls(body, image);
+        else if (editTool == EditTool.STYLE) showPhotoStyles(body);
+        else showToneControls(body, image);
+
+        LinearLayout actions = row();
+        addWeighted(actions, button("换一张", false, this::pick));
+        addWeighted(actions, button("发送到相框", true, () -> {
+            if (busy) return;
+            updatePreview();
+            operate(0, imageData);
+        }));
+        add(body, actions, 12);
+    }
+
+    private void addEditTool(LinearLayout tools, String label, EditTool tool) {
+        Button tab = button(label, editTool == tool, () -> {
+            editTool = tool;
+            showPage();
+        });
+        tab.setSelected(editTool == tool);
+        addWeighted(tools, tab);
+    }
+
+    private void showCropControls(LinearLayout body, ImageView image) {
         add(body, text(crop ? "单指拖动取景，双指捏合缩放" : "完整显示照片，空白区域填白", 13, MUTED, false), 12);
         LinearLayout edits = row();
         addWeighted(edits, button("旋转 90°", false, () -> {
@@ -231,8 +278,6 @@ public final class PhotoActivity extends Activity {
                 render();
             }), 8);
         }
-        add(body, button("换一张", false, this::pick), 10);
-        add(body, button("发送到相框", true, () -> operate(0, imageData)), 16);
     }
 
     private File[] historyFiles() {
@@ -415,13 +460,16 @@ public final class PhotoActivity extends Activity {
         }
         if (action == MotionEvent.ACTION_MOVE && image.getWidth() > 0 && image.getHeight() > 0) {
             DiagnosticPanel panel = selectedPanel();
-            float sx = panel.width() / (float) image.getWidth();
-            float sy = panel.height() / (float) image.getHeight();
+            float scale = Math.min(image.getWidth() / (float) panel.width(),
+                    image.getHeight() / (float) panel.height());
+            float left = (image.getWidth() - panel.width() * scale) / 2f;
+            float top = (image.getHeight() - panel.height() * scale) / 2f;
             float newZoom = span > 8f && lastSpan > 8f ? zoom * span / lastSpan : zoom;
-            transformCrop(newZoom, lastFocusX * sx, lastFocusY * sy, (x - lastFocusX) * sx, (y - lastFocusY) * sy);
+            transformCrop(newZoom, (lastFocusX - left) / scale, (lastFocusY - top) / scale,
+                    (x - lastFocusX) / scale, (y - lastFocusY) / scale);
             showGesturePreview(image);
-            slider.setProgress(Math.round((zoom - 1f) * 100));
-            label.setText(zoomLabel());
+            if (slider != null) slider.setProgress(Math.round((zoom - 1f) * 100));
+            if (label != null) label.setText(zoomLabel());
             movedCrop = true;
         }
         lastFocusX = x;
@@ -494,6 +542,7 @@ public final class PhotoActivity extends Activity {
                 post(() -> {
                     source = decoded;
                     Arrays.fill(photoTone, 0);
+                    editTool = EditTool.CROP;
                     rotation = 0;
                     zoom = 1f;
                     cropX = cropY = .5f;
@@ -560,92 +609,103 @@ public final class PhotoActivity extends Activity {
         preview = result;
     }
 
-    private void editPhotoTone() {
-        if (busy || source == null) return;
-        int[] draft = photoTone.clone();
-        int[] neutral = new int[draft.length];
+    private void showPhotoStyles(LinearLayout body) {
+        LinearLayout styles = row();
         DiagnosticPanel panel = selectedPanel();
-        Bitmap sample = Bitmap.createBitmap(panel.width(), panel.height(), Bitmap.Config.ARGB_8888);
-        // Cache the crop at the panel's resolution so only tone and dithering run during edits.
-        int[] original = compositionPixels(sample, neutral);
-        sample.eraseColor(Color.TRANSPARENT);
-        drawComposition(sample, false);
-        int[] foreground = new int[original.length];
-        sample.getPixels(foreground, 0, panel.width(), 0, 0, panel.width(), panel.height());
-        int[] pixels = new int[original.length];
+        for (PhotoStyle style : PhotoStyle.values()) {
+            boolean selected = Arrays.equals(photoTone, style.tone);
+            LinearLayout tile = column();
+            tile.setPadding(dp(4), dp(4), dp(4), dp(4));
+            tile.setBackground(background(selected ? SOFT : WHITE, 12));
+            tile.setSelected(selected);
+            Bitmap frame = Bitmap.createBitmap(panel.width(), panel.height(), Bitmap.Config.ARGB_8888);
+            renderTones(frame, compositionPixels(frame, style.tone), style.tone);
+            float scale = 150f / Math.max(panel.width(), panel.height());
+            Bitmap thumbnail = Bitmap.createScaledBitmap(frame, Math.round(panel.width() * scale),
+                    Math.round(panel.height() * scale), true);
+            frame.recycle();
+            ImageView image = new ImageView(this);
+            image.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            image.setImageBitmap(thumbnail);
+            tile.addView(image, new LinearLayout.LayoutParams(-1, dp(82)));
+            TextView label = text(style.label, 13, INK, selected);
+            label.setGravity(Gravity.CENTER);
+            tile.addView(label);
+            tile.setContentDescription(style.label);
+            tile.setFocusable(true);
+            tile.setOnClickListener(view -> {
+                if (busy) return;
+                System.arraycopy(style.tone, 0, photoTone, 0, photoTone.length);
+                render();
+            });
+            addWeighted(styles, tile);
+        }
+        add(body, styles, 0);
+        add(body, button("算法 · " + photoAlgorithm().label, false, this::chooseAlgorithm), 8);
+    }
 
-        LinearLayout content = column();
-        content.setPadding(dp(20), 0, dp(20), dp(8));
-        ImageView image = new ImageView(this);
-        image.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        image.setContentDescription("调整后的墨水屏预览");
-        content.addView(image, new LinearLayout.LayoutParams(-1, dp(144)));
-
-        CheckBox compare = new CheckBox(this);
-        compare.setText("查看调整前");
-        content.addView(compare);
-
+    private void showToneControls(LinearLayout body, ImageView image) {
         LinearLayout controls = column();
-        ScrollView scroll = new ScrollView(this);
-        scroll.addView(controls);
-        int windowHeight = getResources().getConfiguration().screenHeightDp;
-        if (windowHeight >= 460) {
-            // Reserve a fixed preview above the scrollable sliders on portrait-size windows.
-            content.addView(scroll, new LinearLayout.LayoutParams(-1, dp(Math.min(405, windowHeight - 300))));
-        } else {
-            // Keep the full editor reachable in landscape and short split-screen windows.
-            scroll.removeView(controls);
-            content.addView(controls);
+        int[] neutral = new int[photoTone.length];
+        CheckBox compare = new CheckBox(this);
+        compare.setText("查看调色前");
+        add(body, compare, 0);
+        Runnable refresh = () -> {
+            updatePreview();
+            if (compare.isChecked()) {
+                DiagnosticPanel panel = selectedPanel();
+                Bitmap original = Bitmap.createBitmap(panel.width(), panel.height(), Bitmap.Config.ARGB_8888);
+                renderTones(original, compositionPixels(original, neutral), neutral);
+                image.setImageBitmap(original);
+            } else {
+                image.setImageBitmap(preview);
+            }
+        };
+        compare.setOnCheckedChangeListener((button, checked) -> refresh.run());
+        if (crop && !busy) {
+            image.setOnTouchListener((view, event) -> {
+                if (event.getActionMasked() == MotionEvent.ACTION_DOWN) compare.setChecked(false);
+                return moveCrop(image, null, null, event);
+            });
         }
 
-        Runnable refresh = () -> {
-            int[] tone = compare.isChecked() ? neutral : draft;
-            System.arraycopy(PhotoTone.isNeutral(tone) ? original : foreground, 0, pixels, 0, pixels.length);
-            renderTones(sample, pixels, tone);
-            image.setImageBitmap(sample);
-            image.invalidate();
-        };
-        Runnable previewUpdate = () -> {
-            image.setTag(null);
-            refresh.run();
-        };
         PhotoTone.Control[] options = PhotoTone.Control.values();
         SeekBar[] sliders = new SeekBar[options.length];
         TextView[] values = new TextView[options.length];
         for (PhotoTone.Control option : options) {
             int index = option.ordinal();
-            TextView label = text(option.label + " " + draft[index], 14, INK, true);
+            TextView label = text(option.label + " " + photoTone[index], 13, INK, true);
             values[index] = label;
             controls.addView(label);
             SeekBar slider = new SeekBar(this);
             sliders[index] = slider;
             slider.setContentDescription(option.label);
             slider.setMax(200);
-            slider.setProgress(100 + draft[index]);
+            slider.setProgress(100 + photoTone[index]);
+            slider.setEnabled(!busy);
             controls.addView(slider, new LinearLayout.LayoutParams(-1, dp(44)));
             slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
                 @Override public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
                     if (!fromUser) return;
-                    draft[index] = progress - 100;
-                    label.setText(option.label + " " + draft[index]);
-                    compare.setChecked(false);
-                    // Coalesce input events while still updating during a continuous drag.
+                    photoTone[index] = progress - 100;
+                    label.setText(option.label + " " + photoTone[index]);
+                    if (compare.isChecked()) compare.setChecked(false);
                     if (image.getTag() == null) {
-                        image.setTag(previewUpdate);
-                        image.postDelayed(previewUpdate, 85);
+                        image.setTag(Boolean.TRUE);
+                        image.postDelayed(() -> {
+                            image.setTag(null);
+                            if (image.isAttachedToWindow()) refresh.run();
+                        }, 80);
                     }
                 }
                 @Override public void onStartTrackingTouch(SeekBar bar) {}
                 @Override public void onStopTrackingTouch(SeekBar bar) {
-                    image.removeCallbacks(previewUpdate);
-                    image.setTag(null);
                     refresh.run();
                 }
             });
         }
-        compare.setOnCheckedChangeListener((button, checked) -> refresh.run());
-        add(controls, button("重置全部调整", false, () -> {
-            Arrays.fill(draft, 0);
+        add(controls, button("重置调色", false, () -> {
+            Arrays.fill(photoTone, 0);
             for (PhotoTone.Control option : options) {
                 int index = option.ordinal();
                 sliders[index].setProgress(100);
@@ -653,25 +713,16 @@ public final class PhotoActivity extends Activity {
             }
             compare.setChecked(false);
             refresh.run();
-        }), 8);
-        refresh.run();
-        View editor = content;
-        if (windowHeight < 460) {
-            ScrollView compact = new ScrollView(this);
-            compact.addView(content);
-            editor = compact;
+        }), 4);
+        int height = getResources().getConfiguration().screenHeightDp;
+        if (height >= 620) {
+            ScrollView region = new ScrollView(this);
+            region.setNestedScrollingEnabled(true);
+            region.addView(controls);
+            body.addView(region, new LinearLayout.LayoutParams(-1, dp(Math.min(340, height / 3))));
+        } else {
+            add(body, controls, 0);
         }
-        AlertDialog dialog = new AlertDialog.Builder(this)
-                .setTitle("照片调整")
-                .setView(editor)
-                .setNegativeButton("取消", null)
-                .setPositiveButton("应用", (ignored, which) -> {
-                    System.arraycopy(draft, 0, photoTone, 0, draft.length);
-                    render();
-                })
-                .create();
-        dialog.setOnDismissListener(ignored -> image.removeCallbacks(previewUpdate));
-        dialog.show();
     }
 
     private void operate(int action, byte[] frame) {
