@@ -7,6 +7,11 @@
 #define EPD_FRAME_HEIGHT 480u
 #define EPD_FRAME_BYTES 96000u
 #define EPD_FORMAT_2BPP_MSB 1u
+#define EPD_FORMAT_TRICOLOR_PLANES 2u
+#define EPD_TRI_WIDTH 176u
+#define EPD_TRI_HEIGHT 264u
+#define EPD_TRI_PLANE_BYTES (EPD_TRI_WIDTH * EPD_TRI_HEIGHT / 8u)
+#define EPD_TRI_FRAME_BYTES (2u * EPD_TRI_PLANE_BYTES)
 #define EPD_NUS_MAX_PACKET 244u
 #define EPD_ACK_INTERVAL 8u
 #define EPD_STATUS_PACKET_LEN 13u
@@ -27,7 +32,7 @@ typedef struct {
  uint8_t *frame;
  uint32_t expected_length, expected_crc32, received;
  uint16_t next_sequence;
- uint8_t state, last_result;
+ uint8_t state, last_result, format;
  bool active, frame_ready;
 } epd_transfer_t;
 void epd_transfer_init(epd_transfer_t *transfer, uint8_t *frame);

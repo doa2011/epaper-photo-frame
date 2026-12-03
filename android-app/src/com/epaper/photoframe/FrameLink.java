@@ -25,6 +25,7 @@ import java.util.function.Predicate;
 @SuppressLint("MissingPermission")
 final class FrameLink implements AutoCloseable {
     static final String NAME = "EPaper-PhotoFrame";
+    static final String DUAL_NAME = "EPaper-DualFrame";
     static final String DIAG_NAME = "EPaper-270C-Diag";
     private static final UUID SERVICE = uuid("0001"), RX = uuid("0002"), TX = uuid("0003");
     private static final UUID CCCD = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb");
@@ -107,7 +108,7 @@ final class FrameLink implements AutoCloseable {
             }
         }
         write(new byte[]{3});
-        awaitStatus(status -> status.state() == 2 && status.received() == Frame.SIZE);
+        awaitStatus(status -> status.state() == 2 && status.received() == image.length);
     }
 
     Frame.Status query() throws Exception {
@@ -117,6 +118,11 @@ final class FrameLink implements AutoCloseable {
 
     void colorBars() throws Exception {
         write(new byte[]{0x11});
+        awaitStatus(status -> true);
+    }
+
+    void selectedBars(boolean tri) throws Exception {
+        write(new byte[]{0x11, (byte) (tri ? 2 : 1)});
         awaitStatus(status -> true);
     }
 

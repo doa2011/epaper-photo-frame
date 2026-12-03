@@ -26,6 +26,8 @@
 #elif defined(PANEL_397_DIAG)
 #define DEVICE_NAME "EPaper-397-Diag"
 #define DIAG_TAG "397F"
+#elif defined(PANEL_MULTI)
+#define DEVICE_NAME "EPaper-DualFrame"
 #else
 #define DEVICE_NAME "EPaper-PhotoFrame"
 #endif
@@ -55,7 +57,14 @@ static bool m_notify_enabled,m_status_pending,m_display_pending,m_test_pending,m
 static uint8_t m_frame[EPD_FRAME_BYTES];
 static epd_transfer_t m_transfer;
 static uint8_t m_status_packet[EPD_STATUS_PACKET_LEN];
-static bool m_button_latched,m_frame_validated;
+static bool m_frame_validated;
+#ifdef PANEL_MULTI
+static uint8_t last_panel_stage;
+static bool m_status_is_query;
+#endif
+#ifndef PANEL_MULTI
+static bool m_button_latched;
+#endif
 
 static ble_uuid_t m_adv_uuids[]={{BLE_UUID_NUS_SERVICE,BLE_UUID_TYPE_VENDOR_BEGIN}};
 static void ble_evt_handler(ble_evt_t const *event,void *context);
@@ -87,6 +96,9 @@ void report(uint32_t stage)
         diag_steps |= (uint8_t)(1u << stage);
         if (busy_low()) diag_busy_low |= (uint8_t)(1u << stage);
     }
+#endif
+#ifdef PANEL_MULTI
+    last_panel_stage = (uint8_t)stage;
 #endif
     uart_puts("EPD stage 0x");
     uart_hex(stage, 2u);
@@ -194,6 +206,9 @@ static void nus_data_handler(ble_nus_evt_t *event)
         return;
     }
 
+#ifdef PANEL_MULTI
+    m_status_is_query = length == 1u && data[0] == 0x10u;
+#endif
     switch (epd_transfer_handle(&m_transfer, data, length))
     {
         case EPD_PROTO_FRAME_READY:
@@ -221,6 +236,12 @@ static void status_notify(void)
     uint16_t length = EPD_STATUS_PACKET_LEN;
     if (!m_status_pending || !m_notify_enabled || m_conn_handle == BLE_CONN_HANDLE_INVALID) return;
     epd_transfer_status_packet(&m_transfer, m_transfer.last_result, m_status_packet);
+#ifdef PANEL_MULTI
+    if (m_status_is_query && !m_transfer.active && !m_display_pending && !m_test_pending) {
+        m_status_packet[3] = last_panel_stage;
+        m_status_packet[4] = 0u;
+    }
+#endif
 #ifdef DIAG_TAG
     /* 0x80 envelope: sequence=stage/run, received=BUSY telemetry, total=tag. */
     m_status_packet[1] = diag_stage >= 0xe0u && !m_test_pending ? EPD_RESULT_PANEL_FAILURE : EPD_RESULT_OK;
@@ -236,8 +257,17 @@ static void status_notify(void)
     if (result != NRF_ERROR_RESOURCES) m_status_pending = false;
 }
 static void ble_evt_handler(ble_evt_t const*event,void*context){(void)context;switch(event->header.evt_id){case BLE_GAP_EVT_CONNECTED:m_adv_on=false;m_conn_handle=event->evt.gap_evt.conn_handle;m_notify_enabled=false;m_status_pending=false;m_disconnect_requested=false;uart_puts("BLE connected\r\n");break;case BLE_GAP_EVT_DISCONNECTED:m_conn_handle=BLE_CONN_HANDLE_INVALID;m_notify_enabled=false;m_disconnect_requested=false;if(m_transfer.active)epd_transfer_abort(&m_transfer);uart_puts("BLE disconnected\r\n");break;case BLE_GAP_EVT_SEC_PARAMS_REQUEST:APP_ERROR_CHECK(sd_ble_gap_sec_params_reply(m_conn_handle,BLE_GAP_SEC_STATUS_PAIRING_NOT_SUPP,NULL,NULL));break;case BLE_GATTS_EVT_SYS_ATTR_MISSING:APP_ERROR_CHECK(sd_ble_gatts_sys_attr_set(m_conn_handle,NULL,0u,0u));break;case BLE_GAP_EVT_PHY_UPDATE_REQUEST:{ble_gap_phys_t phys={BLE_GAP_PHY_AUTO,BLE_GAP_PHY_AUTO};APP_ERROR_CHECK(sd_ble_gap_phy_update(event->evt.gap_evt.conn_handle,&phys));}break;case BLE_GATTS_EVT_TIMEOUT:case BLE_GATTC_EVT_TIMEOUT:APP_ERROR_CHECK(sd_ble_gap_disconnect(m_conn_handle,BLE_HCI_REMOTE_USER_TERMINATED_CONNECTION));break;default:break;}}
+#ifndef PANEL_MULTI
 static void button_poll(void){bool pressed=nrf_gpio_pin_read(PIN_TRIGGER)==0u;if(!pressed)m_button_latched=false;else if(!m_button_latched){m_button_latched=true;if(!m_transfer.active&&!m_display_pending&&!m_dfu_pending)m_test_pending=true;}}
-static void process_display_request(void){if(m_display_pending&&!m_frame_validated){if(!epd_transfer_validate(&m_transfer)){m_display_pending=false;m_status_pending=true;return;}m_frame_validated=true;m_status_pending=true;}if(m_conn_handle!=BLE_CONN_HANDLE_INVALID){if(m_status_pending&&m_notify_enabled){status_notify();if(m_status_pending)return;nrf_delay_ms(120u);}if(!m_disconnect_requested){uint32_t err=sd_ble_gap_disconnect(m_conn_handle,BLE_HCI_REMOTE_USER_TERMINATED_CONNECTION);if(err==NRF_SUCCESS)m_disconnect_requested=true;}return;}if(m_adv_on){(void)sd_ble_gap_adv_stop(m_advertising.adv_handle);m_adv_on=false;}if(m_display_pending){m_transfer.state=EPD_STATE_REFRESHING;uart_puts("Image CRC verified; refreshing GDEM0397F81\r\n");led_rgb(true,false,true);uint32_t result=panel_refresh_frame(m_frame);report(result);epd_transfer_mark_displayed(&m_transfer,result==7u);led_result(result==7u);m_display_pending=false;m_frame_validated=false;}else if(m_test_pending){uart_puts("Running panel bar test\r\n");led_rgb(true,false,true);uint32_t result=panel_test();report(result);epd_transfer_mark_displayed(&m_transfer,result==7u);led_result(result==7u);m_test_pending=false;}m_disconnect_requested=false;APP_ERROR_CHECK(ble_advertising_start(&m_advertising,BLE_ADV_MODE_FAST));m_adv_on=true;}
+#endif
+static uint32_t refresh_selected_panel(const uint8_t *frame)
+{
+#ifdef PANEL_MULTI
+    if (m_transfer.format == EPD_FORMAT_TRICOLOR_PLANES) return panel_refresh_270c(frame);
+#endif
+    return frame == NULL ? panel_test() : panel_refresh_frame(frame);
+}
+static void process_display_request(void){if(m_display_pending&&!m_frame_validated){if(!epd_transfer_validate(&m_transfer)){m_display_pending=false;m_status_pending=true;return;}m_frame_validated=true;m_status_pending=true;}if(m_conn_handle!=BLE_CONN_HANDLE_INVALID){if(m_status_pending&&m_notify_enabled){status_notify();if(m_status_pending)return;nrf_delay_ms(120u);}if(!m_disconnect_requested){uint32_t err=sd_ble_gap_disconnect(m_conn_handle,BLE_HCI_REMOTE_USER_TERMINATED_CONNECTION);if(err==NRF_SUCCESS)m_disconnect_requested=true;}return;}if(m_adv_on){(void)sd_ble_gap_adv_stop(m_advertising.adv_handle);m_adv_on=false;}if(m_display_pending){m_transfer.state=EPD_STATE_REFRESHING;uart_puts("Image CRC verified; refreshing selected panel\r\n");led_rgb(true,false,true);uint32_t result=refresh_selected_panel(m_frame);report(result);epd_transfer_mark_displayed(&m_transfer,result==7u);led_result(result==7u);m_display_pending=false;m_frame_validated=false;}else if(m_test_pending){uart_puts("Running panel bar test\r\n");led_rgb(true,false,true);uint32_t result=refresh_selected_panel(NULL);report(result);epd_transfer_mark_displayed(&m_transfer,result==7u);led_result(result==7u);m_test_pending=false;}m_disconnect_requested=false;APP_ERROR_CHECK(ble_advertising_start(&m_advertising,BLE_ADV_MODE_FAST));m_adv_on=true;}
 void assert_nrf_callback(uint16_t line,const uint8_t*file){(void)line;(void)file;app_error_fault_handler(NRF_FAULT_ID_SDK_ASSERT,0u,0u);}
 int main(void)
 {
@@ -251,7 +281,9 @@ int main(void)
     led_rgb(true, true, false);
     uart_init();
     nrf_gpio_cfg_input(PIN_TRIGGER, NRF_GPIO_PIN_PULLUP);
+#ifndef PANEL_MULTI
     m_button_latched = nrf_gpio_pin_read(PIN_TRIGGER) == 0u;
+#endif
     uart_puts("\r\nE-Paper PhotoFrame V0.5 boot\r\n");
     bootloader_request_check();
     panel_bus_init();
@@ -275,7 +307,9 @@ int main(void)
             nrf_delay_ms(180u);
             ota_reset();
         }
+#ifndef PANEL_MULTI
         button_poll();
+#endif
         if (m_display_pending || m_test_pending)
         {
             process_display_request();

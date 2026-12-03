@@ -16,4 +16,7 @@ void report(uint32_t stage);
 uint8_t bar_byte(uint32_t offset);
 uint32_t panel_test(void);
 uint32_t panel_refresh_frame(const uint8_t *frame);
+#ifdef PANEL_MULTI
+uint32_t panel_refresh_270c(const uint8_t *frame);
+#endif
 #endif

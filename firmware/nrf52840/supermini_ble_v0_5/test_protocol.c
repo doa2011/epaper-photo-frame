@@ -13,4 +13,43 @@ static void test_sequence_error(void){epd_transfer_t t;uint8_t p[4]={2u,1u,0u,0x
 static void test_bad_crc(void){epd_transfer_t t;uint8_t commit=3u;memset(frame,0xA5,sizeof(frame));epd_transfer_init(&t,frame);start(&t,epd_crc32(frame,EPD_FRAME_BYTES)^1u);send_frame(&t);assert(epd_transfer_handle(&t,&commit,1u)==EPD_PROTO_FRAME_READY);assert(!epd_transfer_validate(&t)&&!t.frame_ready&&t.last_result==EPD_RESULT_BAD_CRC);}
 static void test_reject_wrong_panel(void){epd_transfer_t t;uint8_t p[15]={1u,1u,0u,0u,0u,0u,1u};epd_transfer_init(&t,frame);p16(&p[2],960u);p16(&p[4],640u);p32(&p[7],EPD_FRAME_BYTES);assert(epd_transfer_handle(&t,p,sizeof(p))==EPD_PROTO_ACK);assert(t.last_result==EPD_RESULT_BAD_FORMAT&&!t.active);}
 static void test_abort_dfu(void){epd_transfer_t t;uint8_t a=4u,d=5u;epd_transfer_init(&t,frame);start(&t,0u);assert(epd_transfer_handle(&t,&a,1u)==EPD_PROTO_ACK&&!t.active);assert(epd_transfer_handle(&t,&d,1u)==EPD_PROTO_DFU_REQUEST);}
-int main(void){test_success();test_sequence_error();test_bad_crc();test_reject_wrong_panel();test_abort_dfu();puts("PASS V0.5 BLE protocol: 5 tests");return 0;}
+#ifdef PANEL_MULTI
+static void test_tri_frame(void)
+{
+    epd_transfer_t t;
+    uint8_t start_packet[15] = {1, 1, 0, 0, 0, 0, EPD_FORMAT_TRICOLOR_PLANES};
+    uint8_t packet[EPD_NUS_MAX_PACKET] = {2};
+    uint8_t commit = 3;
+    const uint8_t bars[] = {0x11, EPD_FORMAT_TRICOLOR_PLANES};
+    epd_transfer_init(&t, frame);
+    p16(start_packet + 2, EPD_TRI_WIDTH);
+    p16(start_packet + 4, EPD_TRI_HEIGHT);
+    p32(start_packet + 7, EPD_TRI_FRAME_BYTES + 1);
+    epd_transfer_handle(&t, start_packet, sizeof(start_packet));
+    assert(!t.active && t.last_result == EPD_RESULT_BAD_LENGTH);
+    p32(start_packet + 7, EPD_TRI_FRAME_BYTES);
+    memset(frame, 0, EPD_TRI_FRAME_BYTES);
+    p32(start_packet + 11, epd_crc32(frame, EPD_TRI_FRAME_BYTES));
+    epd_transfer_handle(&t, start_packet, sizeof(start_packet));
+    assert(t.active && t.format == EPD_FORMAT_TRICOLOR_PLANES);
+    for (uint32_t off = 0, seq = 0; off < EPD_TRI_FRAME_BYTES; ++seq) {
+        uint32_t n = EPD_TRI_FRAME_BYTES - off;
+        if (n > 241u) n = 241u;
+        p16(packet + 1, (uint16_t)seq);
+        epd_transfer_handle(&t, packet, (uint16_t)(n + 3u));
+        off += n;
+    }
+    assert(epd_transfer_handle(&t, &commit, 1) == EPD_PROTO_FRAME_READY);
+    assert(epd_transfer_validate(&t));
+    epd_transfer_mark_displayed(&t, true);
+    assert(epd_transfer_handle(&t, bars, sizeof(bars)) == EPD_PROTO_TEST_REQUEST);
+    assert(t.format == EPD_FORMAT_TRICOLOR_PLANES);
+    assert(epd_transfer_handle(&t, bars, 1) == EPD_PROTO_ACK && t.last_result == EPD_RESULT_BAD_FORMAT);
+    puts("PASS dual panel: tri-color frame, wrong length rejection and explicit test profile");
+}
+#endif
+int main(void){test_success();test_sequence_error();test_bad_crc();test_reject_wrong_panel();test_abort_dfu();puts("PASS V0.5 BLE protocol: 5 tests");
+#ifdef PANEL_MULTI
+test_tri_frame();
+#endif
+return 0;}

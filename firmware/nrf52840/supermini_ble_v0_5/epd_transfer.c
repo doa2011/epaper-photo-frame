@@ -25,12 +25,20 @@ static epd_proto_event_t fail(epd_transfer_t*t,epd_result_t e){if(t!=NULL){t->ac
 epd_proto_event_t epd_transfer_handle(epd_transfer_t*t,const uint8_t*p,uint16_t n){
  if(t==NULL||p==NULL||n==0u)return EPD_PROTO_ACK;
  switch(p[0]){
- case CMD_START:
+ case CMD_START:{
   if(n!=15u||t->frame==NULL)return fail(t,EPD_RESULT_BAD_PACKET);
   if(t->active||t->frame_ready)return fail(t,EPD_RESULT_BUSY);
-  if(p[1]!=1u||r16(&p[2])!=EPD_FRAME_WIDTH||r16(&p[4])!=EPD_FRAME_HEIGHT||p[6]!=EPD_FORMAT_2BPP_MSB)return fail(t,EPD_RESULT_BAD_FORMAT);
-  if(r32(&p[7])!=EPD_FRAME_BYTES)return fail(t,EPD_RESULT_BAD_LENGTH);
+  bool four = p[6] == EPD_FORMAT_2BPP_MSB && r16(&p[2]) == EPD_FRAME_WIDTH && r16(&p[4]) == EPD_FRAME_HEIGHT;
+#ifdef PANEL_MULTI
+  bool three = p[6] == EPD_FORMAT_TRICOLOR_PLANES && r16(&p[2]) == EPD_TRI_WIDTH && r16(&p[4]) == EPD_TRI_HEIGHT;
+#else
+  bool three = false;
+#endif
+  if (p[1] != 1u || (!four && !three)) return fail(t, EPD_RESULT_BAD_FORMAT);
+  if (r32(&p[7]) != (three ? EPD_TRI_FRAME_BYTES : EPD_FRAME_BYTES)) return fail(t, EPD_RESULT_BAD_LENGTH);
+  t->format = p[6];
   t->expected_length=r32(&p[7]);t->expected_crc32=r32(&p[11]);t->received=0u;t->next_sequence=0u;t->active=true;t->frame_ready=false;t->state=EPD_STATE_RECEIVING;t->last_result=EPD_RESULT_OK;return EPD_PROTO_ACK;
+ }
  case CMD_DATA:{
   if(!t->active||t->frame==NULL)return fail(t,EPD_RESULT_BUSY);
   if(n<4u||n>EPD_NUS_MAX_PACKET)return fail(t,EPD_RESULT_BAD_PACKET);
@@ -48,7 +56,18 @@ epd_proto_event_t epd_transfer_handle(epd_transfer_t*t,const uint8_t*p,uint16_t 
  case CMD_ABORT:if(n!=1u)return fail(t,EPD_RESULT_BAD_PACKET);epd_transfer_abort(t);return EPD_PROTO_ACK;
  case CMD_DFU:if(n!=1u)return fail(t,EPD_RESULT_BAD_PACKET);if(t->active||t->frame_ready)return fail(t,EPD_RESULT_BUSY);t->last_result=EPD_RESULT_OK;return EPD_PROTO_DFU_REQUEST;
  case CMD_STATUS:if(n!=1u)return fail(t,EPD_RESULT_BAD_PACKET);return EPD_PROTO_ACK;
- case CMD_COLOR_BARS:if(n!=1u)return fail(t,EPD_RESULT_BAD_PACKET);if(t->active||t->frame_ready)return fail(t,EPD_RESULT_BUSY);t->last_result=EPD_RESULT_OK;return EPD_PROTO_TEST_REQUEST;
+ case CMD_COLOR_BARS:
+#ifdef PANEL_MULTI
+  if (n != 2u || (p[1] != EPD_FORMAT_2BPP_MSB && p[1] != EPD_FORMAT_TRICOLOR_PLANES)) return fail(t, EPD_RESULT_BAD_FORMAT);
+#else
+  if (n != 1u) return fail(t, EPD_RESULT_BAD_PACKET);
+#endif
+  if (t->active || t->frame_ready) return fail(t, EPD_RESULT_BUSY);
+#ifdef PANEL_MULTI
+  t->format = p[1];
+#endif
+  t->last_result = EPD_RESULT_OK;
+  return EPD_PROTO_TEST_REQUEST;
  default:return fail(t,EPD_RESULT_BAD_PACKET);
  }
 }

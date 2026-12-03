@@ -77,7 +77,7 @@ static bool command_cycle(uint8_t command, uint32_t timeout_ms)
     return wait_for_level(true, 500) && wait_for_level(false, timeout_ms);
 }
 
-static void write_plane(uint8_t command, bool red)
+static void write_plane(uint8_t command, bool red, const uint8_t *plane)
 {
     bus_cmd(command, 0, 0);
     delay_ms(2);
@@ -86,14 +86,21 @@ static void write_plane(uint8_t command, bool red)
         uint32_t column = index % ROW_BYTES;
         // 56 white pixels, 56 black pixels, 64 red pixels; active-high ink planes.
         bool ink = red ? column >= 14 : column >= 7 && column < 14;
-        bus_frame_byte(ink ? 0xff : 0x00);
+        bus_frame_byte(plane != 0 ? plane[index] : ink ? 0xff : 0x00);
     }
     bus_frame_end();
     delay_ms(2);
 }
 
+#ifdef PANEL_MULTI
+uint32_t panel_270c_update(const uint8_t *frame)
+#else
 uint32_t panel_test(void)
+#endif
 {
+#ifndef PANEL_MULTI
+    const uint8_t *frame = 0;
+#endif
     report(2);
     panel_reset();
     delay_ms(170); // Reset release settling time from the Waveshare V1 example.
@@ -121,8 +128,8 @@ uint32_t panel_test(void)
     CMD(0x16, 0x00);
     report(4);
     CMD(0x61, 0x00, 0xb0, 0x01, 0x08);
-    write_plane(0x10, false);
-    write_plane(0x13, true);
+    write_plane(0x10, false, frame);
+    write_plane(0x13, true, frame != 0 ? frame + PLANE_BYTES : 0);
     report(5);
     if (!command_cycle(0x12, 60000)) return 0xe3;
     report(6);

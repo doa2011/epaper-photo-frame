@@ -82,6 +82,11 @@ ifeq ($(PANEL_397_DIAG),1)
 CFLAGS += -DPANEL_397_DIAG
 endif
 
+ifeq ($(PANEL_MULTI),1)
+SRC_FILES += $(PROJ_DIR)/../supermini_uf2/panel_270c.c
+CFLAGS += -DPANEL_MULTI
+endif
+
 # Include folders common to all targets
 INC_FOLDERS += \
   $(SDK_ROOT)/components/nfc/ndef/generic/message \

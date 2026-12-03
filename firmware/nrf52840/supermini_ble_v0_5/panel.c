@@ -11,6 +11,9 @@
 #define DC 46u
 #define RST 3u
 #define BUSY 2u
+#ifdef PANEL_MULTI
+static bool bytewise_pixels;
+#endif
 #define CMD(c,...) do{const uint8_t d[]={__VA_ARGS__};bus_cmd((c),d,sizeof d);}while(0)
 static void set(uint32_t pin, bool high)
 {
@@ -37,8 +40,7 @@ void bus_cmd(uint8_t command, const uint8_t *data, uint32_t size)
     spi(command);
     set(CS, true);
     if (size == 0u) return;
-#ifdef PANEL_397_DIAG
-    /* The SSD2677 reference sends configuration parameters one byte per CS. */
+#if defined(PANEL_397_DIAG) || defined(PANEL_MULTI)
     set(DC, true);
     while (size--) {
         set(CS, false);
@@ -55,17 +57,26 @@ void bus_cmd(uint8_t command, const uint8_t *data, uint32_t size)
 void bus_frame_begin(void)
 {
     set(DC, true);
-#ifndef PANEL_270C_DIAG
+#if defined(PANEL_MULTI)
+    if (!bytewise_pixels) set(CS, false);
+#elif !defined(PANEL_270C_DIAG)
     set(CS, false);
 #endif
 }
-void bus_frame_byte(uint8_t v)
+void bus_frame_byte(uint8_t value)
 {
-#ifdef PANEL_270C_DIAG
+#if defined(PANEL_MULTI)
+    if (bytewise_pixels) set(CS, false);
+#elif defined(PANEL_270C_DIAG)
     set(CS, false);
 #endif
-    spi(v);
-#ifdef PANEL_270C_DIAG
+    spi(value);
+#if defined(PANEL_MULTI)
+    if (bytewise_pixels) {
+        set(CS, true);
+        nrf_delay_us(2u);
+    }
+#elif defined(PANEL_270C_DIAG)
     set(CS, true);
     nrf_delay_us(2u);
 #endif
@@ -81,7 +92,20 @@ static uint32_t panel_update(const uint8_t*frame){
  CMD(0x00,0x2b,0x29);CMD(0x06,0x0f,0x8b,0x93,0xc1);CMD(0x50,0x37);CMD(0x30,0x08);
  CMD(0x61,0x03,0x20,0x02,0xa8);CMD(0x62,0x76,0x76,0x76,0x5a,0x9d,0x8a,0x76,0x62);
  CMD(0x65,0,0,0,0);CMD(0xe0,0x10);CMD(0xe7,0xa4);CMD(0xe9,0x01);
- report(3u);bus_cmd(0x04,0,0);if(!cycle(3000u))return 0xe2u;
+ report(3u);
+#if defined(PANEL_397_DIAG) || defined(PANEL_MULTI)
+ /* Leave a known idle interval before issuing SSD2677 Power On. */
+ nrf_delay_ms(2u);
+ bus_cmd(0x04, 0, 0);
+ /* Distinguish missing assertion from BUSY stuck after assertion. */
+ for (unsigned sample = 0; !busy_low(); ++sample) {
+     if (sample == 20000u) return 0xe2u;
+     nrf_delay_us(50u);
+ }
+ if (!ready(3000u)) return 0xe6u;
+#else
+ bus_cmd(0x04,0,0);if(!cycle(3000u))return 0xe2u;
+#endif
  report(4u);window();bus_cmd(0x10,0,0);bus_frame_begin();
  for(uint32_t i=0;i<FRAME_BYTES;++i)bus_frame_byte(frame?frame[i]:bar_byte(i));
  bus_frame_end();
@@ -96,5 +120,17 @@ uint32_t panel_refresh_frame(const uint8_t *frame)
 {
     (void)frame;
     return 0xe5u;
+}
+#endif
+
+#ifdef PANEL_MULTI
+uint32_t panel_270c_update(const uint8_t *frame);
+
+uint32_t panel_refresh_270c(const uint8_t *frame)
+{
+    bytewise_pixels = true;
+    uint32_t result = panel_270c_update(frame);
+    bytewise_pixels = false;
+    return result;
 }
 #endif

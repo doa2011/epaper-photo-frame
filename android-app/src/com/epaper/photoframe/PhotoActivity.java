@@ -126,12 +126,12 @@ public final class PhotoActivity extends Activity {
         body.setPadding(dp(22), dp(22), dp(22), dp(20));
         scroll.addView(body);
         add(body, text(page == 2 ? "相框" : page == 1 ? "发送记录" : "给相框换张照片", 27, INK, true), 5);
-        add(body, text(page == 2 ? FrameLink.NAME : page == 1 ? "保存在手机上 · 最近 20 张" : "800 × 480 · 四色墨水屏", 14, MUTED, false), 20);
+        add(body, text(page == 2 ? FrameLink.DUAL_NAME : page == 1 ? "保存在手机上 · 最近 20 张" : selectedPanel().label, 14, MUTED, false), 20);
         if (page == 2) showFrame(body);
         else if (page == 1) showHistory(body);
         else showPhoto(body);
         progressBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
-        progressBar.setMax(Frame.SIZE);
+        progressBar.setMax(selectedPanel().frameSize());
         add(body, progressBar, 8);
         statusLabel = text(status, 14, MUTED, false);
         statusLabel.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
@@ -140,8 +140,9 @@ public final class PhotoActivity extends Activity {
     }
 
     private void showPhoto(LinearLayout body) {
+        add(body, button("屏幕 · " + selectedPanel().label, false, this::choosePanel), 12);
         if (preview == null) {
-            TextView empty = text("选择照片后可预览四色效果", 15, MUTED, false);
+            TextView empty = text("选择照片后可预览墨水屏效果", 15, MUTED, false);
             empty.setGravity(Gravity.CENTER);
             empty.setBackground(background(WHITE, 16));
             body.addView(empty, new LinearLayout.LayoutParams(-1, dp(176)));
@@ -150,7 +151,7 @@ public final class PhotoActivity extends Activity {
         }
         ImageView image = new ImageView(this);
         image.setImageBitmap(preview);
-        image.setContentDescription("四色预览");
+        image.setContentDescription("墨水屏预览");
         image.setAdjustViewBounds(true);
         image.setScaleType(ImageView.ScaleType.FIT_CENTER);
         body.addView(image, new LinearLayout.LayoutParams(-1, -2));
@@ -221,12 +222,12 @@ public final class PhotoActivity extends Activity {
     private void showHistory(LinearLayout body) {
         File[] frames = historyFiles();
         if (frames.length == 0) {
-            add(body, text("首次传图校验通过后，照片会出现在这里。", 15, MUTED, false), 16);
+            add(body, text("首次传图刷新完成后，照片会出现在这里。", 15, MUTED, false), 16);
         }
         for (File file : frames) {
             String name = file.getName();
             Date date = new Date(Long.parseLong(name.substring(0, name.indexOf('.'))));
-            add(body, button(DateFormat.getDateTimeInstance().format(date) + " · 打开预览", false,
+            add(body, button(DateFormat.getDateTimeInstance().format(date) + (file.length() == Frame.TRI_SIZE ? " · 三色" : " · 四色"), false,
                     () -> openHistory(file)), 8);
         }
     }
@@ -234,8 +235,13 @@ public final class PhotoActivity extends Activity {
     private void openHistory(File file) {
         try {
             byte[] frame = Files.readAllBytes(file.toPath());
+            DiagnosticPanel panel = selectedPanel();
+            if (frame.length != panel.frameSize()) {
+                setStatus("这张记录与当前屏幕格式不同，请先选择对应屏幕", 0);
+                return;
+            }
             int[] pixels = Frame.unpack(frame);
-            preview = Bitmap.createBitmap(pixels, Frame.WIDTH, Frame.HEIGHT, Bitmap.Config.ARGB_8888);
+            preview = Bitmap.createBitmap(pixels, panel.width(), panel.height(), Bitmap.Config.ARGB_8888);
             source = null;
             imageData = frame;
             page = 0;
@@ -284,6 +290,11 @@ public final class PhotoActivity extends Activity {
         final String label, bleName, pattern;
         final int tag;
 
+        boolean tri() { return this == V1; }
+        int width() { return tri() ? Frame.TRI_WIDTH : Frame.WIDTH; }
+        int height() { return tri() ? Frame.TRI_HEIGHT : Frame.HEIGHT; }
+        int frameSize() { return tri() ? Frame.TRI_SIZE : Frame.SIZE; }
+
         DiagnosticPanel(String label, String bleName, int tag, String pattern) {
             this.label = label;
             this.bleName = bleName;
@@ -293,22 +304,32 @@ public final class PhotoActivity extends Activity {
     }
 
     private DiagnosticPanel selectedPanel() {
-        return getPreferences(MODE_PRIVATE).getBoolean("diagnostics_ssd2677", false)
+        return getPreferences(MODE_PRIVATE).getBoolean("diagnostics_ssd2677", true)
                 ? DiagnosticPanel.SSD2677 : DiagnosticPanel.V1;
     }
 
     private void choosePanel() {
         DiagnosticPanel[] panels = DiagnosticPanel.values();
         new AlertDialog.Builder(this)
-                .setTitle("选择要诊断的屏幕")
+                .setTitle("选择已接上的屏幕")
                 .setSingleChoiceItems(new String[]{panels[0].label, panels[1].label},
                         selectedPanel().ordinal(), (dialog, position) -> {
                             getPreferences(MODE_PRIVATE).edit()
                                     .putBoolean("diagnostics_ssd2677", panels[position] == DiagnosticPanel.SSD2677)
                                     .apply();
                             dialog.dismiss();
-                            setStatus("已选择 " + panels[position].label, 0);
-                            showPage();
+                            progress = 0;
+                            if (source != null) {
+                                cropX = cropY = .5f;
+                                render();
+                            } else {
+                                if (imageData != null && imageData.length != panels[position].frameSize()) {
+                                    imageData = null;
+                                    preview = null;
+                                }
+                                setStatus("已选择 " + panels[position].label, 0);
+                                showPage();
+                            }
                         })
                 .setNegativeButton("取消", null)
                 .show();
@@ -316,14 +337,14 @@ public final class PhotoActivity extends Activity {
 
     private void showFrame(LinearLayout body) {
         DiagnosticPanel panel = selectedPanel();
-        add(body, button("测试屏幕 · " + panel.label, true, this::choosePanel), 10);
-        add(body, text("请刷对应诊断固件。诊断模式不会接收照片。", 13, MUTED, false), 12);
-        add(body, button("读取诊断", false, () -> operate(3, null)), 10);
-        add(body, button("运行" + panel.pattern, false, () -> operate(4, null)), 10);
+        add(body, button("已接屏幕 · " + panel.label, true, this::choosePanel), 10);
+        add(body, text("切换之前先断电换屏。统一固件按本次选择驱动屏幕。", 13, MUTED, false), 12);
+        add(body, button("读取双屏固件状态", false, () -> operate(1, null)), 10);
+        add(body, button("运行" + panel.pattern, false, () -> operate(2, null)), 10);
         add(body, button("接线与自检", false, this::showWiring), 10);
         add(body, button("复制当前状态", false, () -> copyText("相框状态", status)), 16);
-        add(body, button("查询普通相框状态", false, () -> operate(1, null)), 10);
-        add(body, button("普通相框 · 刷新四色条", false, () -> operate(2, null)), 10);
+        add(body, button("读取独立诊断固件", false, () -> operate(3, null)), 10);
+        add(body, button("独立诊断固件 · 运行色条", false, () -> operate(4, null)), 10);
     }
 
     private boolean moveCrop(View view, MotionEvent event) {
@@ -334,13 +355,14 @@ public final class PhotoActivity extends Activity {
                 view.getParent().requestDisallowInterceptTouchEvent(true);
                 return true;
             case MotionEvent.ACTION_UP:
+                DiagnosticPanel panel = selectedPanel();
                 float width = rotation % 180 == 0 ? source.getWidth() : source.getHeight();
                 float height = rotation % 180 == 0 ? source.getHeight() : source.getWidth();
-                float scale = Math.max(Frame.WIDTH / width, Frame.HEIGHT / height) * zoom;
-                float excessX = width * scale - Frame.WIDTH, excessY = height * scale - Frame.HEIGHT;
-                if (excessX > 1) cropX = clamp(cropX - (event.getX() - downX) * Frame.WIDTH
+                float scale = Math.max(panel.width() / width, panel.height() / height) * zoom;
+                float excessX = width * scale - panel.width(), excessY = height * scale - panel.height();
+                if (excessX > 1) cropX = clamp(cropX - (event.getX() - downX) * panel.width()
                         / (view.getWidth() * excessX));
-                if (excessY > 1) cropY = clamp(cropY - (event.getY() - downY) * Frame.HEIGHT
+                if (excessY > 1) cropY = clamp(cropY - (event.getY() - downY) * panel.height()
                         / (view.getHeight() * excessY));
                 view.performClick();
                 render();
@@ -396,30 +418,31 @@ public final class PhotoActivity extends Activity {
 
     private void render() {
         updatePreview();
-        status = "四色预览已就绪";
+        status = "墨水屏预览已就绪";
         progress = 0;
         showPage();
     }
 
     private void updatePreview() {
-        Bitmap result = Bitmap.createBitmap(Frame.WIDTH, Frame.HEIGHT, Bitmap.Config.ARGB_8888);
+        DiagnosticPanel panel = selectedPanel();
+        Bitmap result = Bitmap.createBitmap(panel.width(), panel.height(), Bitmap.Config.ARGB_8888);
         Canvas canvas = new Canvas(result);
         canvas.drawColor(Color.WHITE);
         float imageWidth = source.getWidth(), imageHeight = source.getHeight();
         float w = rotation % 180 == 0 ? imageWidth : imageHeight;
         float h = rotation % 180 == 0 ? imageHeight : imageWidth;
-        float sx = Frame.WIDTH / w, sy = Frame.HEIGHT / h;
+        float sx = panel.width() / w, sy = panel.height() / h;
         float scale = crop ? Math.max(sx, sy) * zoom : Math.min(sx, sy);
-        float x = (Frame.WIDTH - w * scale) * (crop ? cropX : .5f);
-        float y = (Frame.HEIGHT - h * scale) * (crop ? cropY : .5f);
+        float x = (panel.width() - w * scale) * (crop ? cropX : .5f);
+        float y = (panel.height() - h * scale) * (crop ? cropY : .5f);
         canvas.translate(x + w * scale / 2, y + h * scale / 2);
         canvas.rotate(rotation);
         float dx = imageWidth * scale / 2, dy = imageHeight * scale / 2;
         canvas.drawBitmap(source, null, new RectF(-dx, -dy, dx, dy), new Paint(Paint.FILTER_BITMAP_FLAG));
-        int[] pixels = new int[Frame.WIDTH * Frame.HEIGHT];
-        result.getPixels(pixels, 0, Frame.WIDTH, 0, 0, Frame.WIDTH, Frame.HEIGHT);
-        imageData = Frame.quantize(pixels);
-        result.setPixels(pixels, 0, Frame.WIDTH, 0, 0, Frame.WIDTH, Frame.HEIGHT);
+        int[] pixels = new int[panel.width() * panel.height()];
+        result.getPixels(pixels, 0, panel.width(), 0, 0, panel.width(), panel.height());
+        imageData = Frame.quantize(pixels, panel.tri());
+        result.setPixels(pixels, 0, panel.width(), 0, 0, panel.width(), panel.height());
         preview = result;
     }
 
@@ -441,7 +464,7 @@ public final class PhotoActivity extends Activity {
                         runDiagnostic(adapter, panel, action == 4);
                         return;
                     }
-                    runPhotoOperation(adapter, action, frame);
+                    runPhotoOperation(adapter, panel, action, frame);
                 } catch (Exception error) {
                     post(() -> setStatus(error.getMessage() == null ? "蓝牙操作失败" : error.getMessage(), 0));
                 } finally {
@@ -451,28 +474,41 @@ public final class PhotoActivity extends Activity {
         });
     }
 
-    private void runPhotoOperation(BluetoothAdapter adapter, int action, byte[] frame) throws Exception {
-        try (FrameLink link = new FrameLink()) {
-        var device = FrameLink.scan(adapter);
-        post(() -> setStatus("正在连接相框…", 0));
-        link.connect(getApplicationContext(), device);
-        if (action == 0) {
-            post(() -> setStatus("正在发送照片…", 0));
-            link.send(frame, bytes -> post(() ->
-                    setStatus("正在发送照片 · " + bytes * 100 / Frame.SIZE + "%", bytes)));
-            try {
-                saveHistory(frame);
-                post(() -> setStatus("相框已校验照片，请等待屏幕刷新", Frame.SIZE));
-            } catch (IOException error) {
-                post(() -> setStatus("相框已校验照片，但手机未能保存发送记录", Frame.SIZE));
-            }
-        } else if (action == 1) {
-            Frame.Status answer = link.query();
-            post(() -> setStatus(describe(answer), 0));
-        } else {
-            link.colorBars();
-            post(() -> setStatus("四色条命令已受理。待相框恢复广播后，可再次查询刷新状态", 0));
+    private void runPhotoOperation(BluetoothAdapter adapter, DiagnosticPanel panel, int action, byte[] frame) throws Exception {
+        if (action == 0 && (frame == null || frame.length != panel.frameSize())) {
+            throw new IOException("请先生成与当前屏幕匹配的预览");
         }
+        var device = FrameLink.scan(adapter, FrameLink.DUAL_NAME, null, 12);
+        post(() -> setStatus("正在连接双屏固件…", 0));
+        try (FrameLink link = new FrameLink()) {
+            link.connect(getApplicationContext(), device);
+            if (action == 1) {
+                Frame.Status answer = link.query();
+                post(() -> setStatus(describe(answer), 0));
+                return;
+            }
+            if (action == 0) {
+                link.send(frame, bytes -> post(() ->
+                        setStatus("正在发送照片 · " + bytes * 100 / frame.length + "%", bytes)));
+            } else {
+                link.selectedBars(panel.tri());
+            }
+        }
+        post(() -> setStatus("相框已受理，等待刷新结果…", 0));
+        Thread.sleep(1200);
+        try (FrameLink link = new FrameLink()) {
+            var again = FrameLink.scan(adapter, FrameLink.DUAL_NAME, device.getAddress(), 80);
+            link.connect(getApplicationContext(), again);
+            Frame.Status answer = link.query();
+            if (action == 0 && answer.result() == 0 && answer.sequence() == 7) {
+                try {
+                    saveHistory(frame);
+                } catch (IOException error) {
+                    post(() -> setStatus("相框已刷新，手机未能保存发送记录", 0));
+                    return;
+                }
+            }
+            post(() -> setStatus(describe(answer), 0));
         }
     }
 
@@ -517,6 +553,7 @@ public final class PhotoActivity extends Activity {
             case 0xe2 -> "屏幕上电阶段 BUSY 时序异常，先查 CS、FPC 和 3.3 V";
             case 0xe3 -> "刷新阶段 BUSY 时序异常";
             case 0xe4 -> "关电阶段 BUSY 时序异常";
+            case 0xe6 -> "上电后 BUSY 拉低但未恢复";
             default -> "诊断阶段未结束或未知";
         };
         int samples = status.received() & 255;
@@ -533,7 +570,8 @@ public final class PhotoActivity extends Activity {
     }
 
     private static String describe(Frame.Status value) {
-        if (value.result() == 7) return "屏幕刷新失败（错误 7）。请打开「接线与自检」，核对 CS、BUSY 和供电，再查看 UART 阶段码。";
+        if (value.result() == 7) return "屏幕刷新失败 · 阶段 0x" + Integer.toHexString(value.sequence()).toUpperCase(java.util.Locale.ROOT);
+        if (value.result() == 0 && value.sequence() == 7) return "屏幕刷新流程已完成，请查看实际画面";
         if (value.result() != 0) return "相框返回错误 " + value.result();
         return switch (value.state()) {
             case 0 -> "相框空闲，可以发送照片";
