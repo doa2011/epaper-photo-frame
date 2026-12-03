@@ -39,3 +39,11 @@ CRC 通过表示相框已接收图像。最终显示以相框屏幕或固件刷�
 在「相框 → 接线与自检」查看按丝印排列的接线表。SPI 数据 SDA 接 D10，SCK 接 D8，RST 接 D1，DC 接 D9，BUSY 接 D0，共地并用 3.3 V 供电。V0.5 的片选是 D7。若断电通断测量确认 CS1 连到本屏 FPC 的 CSB，则 D7 接 CS1，未用的 CS2 留空。板号、FPC 插入方向和 CS1/CS2 的板内连线需以驱动板正面或测量为准。
 
 App 提供接线和当前状态复制。四色条命令已受理时，等待屏幕刷新后再查状态；错误 7 时通过 D6 UART 查看 BUSY 超时阶段。
+
+## v0.4 2.7B V1 蓝牙诊断
+
+先给 XIAO 刷 `xiao-sense-270c-ble-diagnostic.uf2`（S140 7.3.0）。在「相框」点「2.7B V1 · 读取诊断」，确认看得到 `EPaper-270C-Diag`。核对屏幕排线后点「运行三色条」；固件拍下各阶段 BUSY 电平，刷新期间暂时断开 BLE，恢复广播后 App 自动重连同一台设备读取本次结果。可以复制状态发给开发者。正常相册通过独立的 `EPaper-PhotoFrame` 广播运行。
+
+诊断仍用 D8/SCK、D10/MOSI、D1/RST、D9/DC、D7/CSB、D0/BUSY。驱动板用稳压 3.3 V 并和 XIAO 共地。在断电状态确认九针板使用哪路片选、FPC 触点朝向及板子是否适配这款 V1 屏。BUSY 在命令后应先低后高；单独读到高只是输入电平，无法确认屏幕在线。0x07 表示观察到完整流程，最后需看屏幕上实际色带。
+
+构建诊断 UF2：设置 `SDK_ROOT` 指向 Nordic nRF5 SDK 17.1.0，将 ARM GNU Toolchain 加入 PATH，再执行 `bash firmware/nrf52840/supermini_ble_v0_5/build_270c_diag.sh`。App 和普通 V0.5 BLE 固件使用既有构建入口。

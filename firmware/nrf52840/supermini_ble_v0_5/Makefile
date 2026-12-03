@@ -73,6 +73,11 @@ SRC_FILES += \
   $(SDK_ROOT)/components/softdevice/common/nrf_sdh_ble.c \
   $(SDK_ROOT)/components/softdevice/common/nrf_sdh_soc.c \
 
+ifeq ($(PANEL_270C_DIAG),1)
+SRC_FILES += $(PROJ_DIR)/../supermini_uf2/panel_270c.c
+CFLAGS += -DPANEL_270C_DIAG
+endif
+
 # Include folders common to all targets
 INC_FOLDERS += \
   $(SDK_ROOT)/components/nfc/ndef/generic/message \

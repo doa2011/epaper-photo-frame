@@ -24,8 +24,10 @@ static void out(uint32_t pin, bool high)
 }
 
 void delay_ms(uint32_t ms){nrf_delay_ms(ms);}
+#ifndef PANEL_270C_DIAG
 static bool ready(uint32_t timeout){while(busy_low()){if(timeout--==0u)return false;delay_ms(1u);}return true;}
 static bool cycle(uint32_t timeout){uint32_t start=500u;while(!busy_low()){if(start--==0u)return false;delay_ms(1u);}return ready(timeout);}
+#endif
 void panel_bus_init(void){out(CS,true);out(DC,false);out(MOSI,false);out(SCK,false);out(RST,true);nrf_gpio_cfg_input(BUSY, NRF_GPIO_PIN_PULLUP);}
 static void spi(uint8_t v){for(uint8_t b=0;b<8u;++b){set(MOSI,(v&0x80u)!=0u);nrf_delay_us(1u);set(SCK,true);nrf_delay_us(1u);set(SCK,false);v<<=1;}}
 void bus_cmd(uint8_t c,const uint8_t*d,uint32_t n){set(DC,false);set(CS,false);spi(c);set(CS,true);if(n){set(DC,true);set(CS,false);while(n--)spi(*d++);set(CS,true);}}
@@ -34,6 +36,7 @@ void bus_frame_byte(uint8_t v){spi(v);}
 void bus_frame_end(void){set(CS,true);}
 void panel_reset(void){set(RST,true);delay_ms(100u);set(RST,false);delay_ms(10u);set(RST,true);delay_ms(30u);}
 bool busy_low(void){return nrf_gpio_pin_read(BUSY) == 0u;}
+#ifndef PANEL_270C_DIAG
 uint8_t bar_byte(uint32_t o){const uint8_t p[4]={0x55u,0x00u,0xffu,0xaau};return p[(o%200u)/50u];}
 static void window(void){CMD(0x83,0x00,0x00,0x03,0x1f,0x00,0x00,0x01,0xdf,0x00);}
 static uint32_t panel_update(const uint8_t*frame){
@@ -51,3 +54,10 @@ static uint32_t panel_update(const uint8_t*frame){
 }
 uint32_t panel_test(void){return panel_update(0);}
 uint32_t panel_refresh_frame(const uint8_t*frame){if(frame==0)return 0xe5u;return panel_update(frame);}
+#else
+uint32_t panel_refresh_frame(const uint8_t *frame)
+{
+    (void)frame;
+    return 0xe5u;
+}
+#endif

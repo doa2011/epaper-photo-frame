@@ -282,6 +282,8 @@ public final class PhotoActivity extends Activity {
         add(body, button("刷新四色条", false, () -> operate(2, null)), 16);
         add(body, text("测试四色条会替换屏幕当前画面。", 13, MUTED, false), 16);
         add(body, button("接线与自检", false, this::showWiring), 10);
+        add(body, button("2.7B V1 · 读取诊断", false, () -> operate(3, null)), 10);
+        add(body, button("2.7B V1 · 运行三色条", false, () -> operate(4, null)), 10);
         add(body, button("复制当前状态", false, () -> copyText("相框状态", status)), 16);
     }
 
@@ -394,27 +396,12 @@ public final class PhotoActivity extends Activity {
             setBusy(true);
             setStatus("正在寻找相框…", 0);
             worker.execute(() -> {
-                try (FrameLink link = new FrameLink()) {
-                    var device = FrameLink.scan(adapter);
-                    post(() -> setStatus("正在连接相框…", 0));
-                    link.connect(getApplicationContext(), device);
-                    if (action == 0) {
-                        post(() -> setStatus("正在发送照片…", 0));
-                        link.send(frame, bytes -> post(() ->
-                                setStatus("正在发送照片 · " + bytes * 100 / Frame.SIZE + "%", bytes)));
-                        try {
-                            saveHistory(frame);
-                            post(() -> setStatus("相框已校验照片，请等待屏幕刷新", Frame.SIZE));
-                        } catch (IOException error) {
-                            post(() -> setStatus("相框已校验照片，但手机未能保存发送记录", Frame.SIZE));
-                        }
-                    } else if (action == 1) {
-                        Frame.Status answer = link.query();
-                        post(() -> setStatus(describe(answer), 0));
-                    } else {
-                        link.colorBars();
-                        post(() -> setStatus("四色条命令已受理。待相框恢复广播后，可再次查询刷新状态", 0));
+                try {
+                    if (action >= 3) {
+                        runDiagnostic(adapter, action == 4);
+                        return;
                     }
+                    runPhotoOperation(adapter, action, frame);
                 } catch (Exception error) {
                     post(() -> setStatus(error.getMessage() == null ? "蓝牙操作失败" : error.getMessage(), 0));
                 } finally {
@@ -422,6 +409,87 @@ public final class PhotoActivity extends Activity {
                 }
             });
         });
+    }
+
+    private void runPhotoOperation(BluetoothAdapter adapter, int action, byte[] frame) throws Exception {
+        try (FrameLink link = new FrameLink()) {
+        var device = FrameLink.scan(adapter);
+        post(() -> setStatus("正在连接相框…", 0));
+        link.connect(getApplicationContext(), device);
+        if (action == 0) {
+            post(() -> setStatus("正在发送照片…", 0));
+            link.send(frame, bytes -> post(() ->
+                    setStatus("正在发送照片 · " + bytes * 100 / Frame.SIZE + "%", bytes)));
+            try {
+                saveHistory(frame);
+                post(() -> setStatus("相框已校验照片，请等待屏幕刷新", Frame.SIZE));
+            } catch (IOException error) {
+                post(() -> setStatus("相框已校验照片，但手机未能保存发送记录", Frame.SIZE));
+            }
+        } else if (action == 1) {
+            Frame.Status answer = link.query();
+            post(() -> setStatus(describe(answer), 0));
+        } else {
+            link.colorBars();
+            post(() -> setStatus("四色条命令已受理。待相框恢复广播后，可再次查询刷新状态", 0));
+        }
+        }
+    }
+
+    private void runDiagnostic(BluetoothAdapter adapter, boolean refresh) throws Exception {
+        var device = FrameLink.scan(adapter, FrameLink.DIAG_NAME, null, 12);
+        post(() -> setStatus("已找到 2.7B V1 诊断固件，正在连接…", 0));
+        int previousRun;
+        try (FrameLink link = new FrameLink()) {
+            link.connect(getApplicationContext(), device);
+            Frame.Status before = link.query();
+            String details = describeDiagnostic(before);
+            if (!refresh) {
+                post(() -> setStatus(details, 0));
+                return;
+            }
+            previousRun = before.sequence() >>> 8;
+            link.colorBars();
+        }
+        post(() -> setStatus("三色条已受理，正在等待相框恢复广播（最多 80 秒）…", 0));
+        Thread.sleep(750);
+        try (FrameLink link = new FrameLink()) {
+            var sameDevice = FrameLink.scan(adapter, FrameLink.DIAG_NAME, device.getAddress(), 80);
+            link.connect(getApplicationContext(), sameDevice);
+            Frame.Status after = link.query();
+            String details = describeDiagnostic(after);
+            if ((after.sequence() >>> 8) == previousRun) {
+                post(() -> setStatus("尚未读到本次结果，请再点「读取诊断」。\n" + details, 0));
+            } else {
+                post(() -> setStatus(details, 0));
+            }
+        }
+    }
+
+    private static String describeDiagnostic(Frame.Status status) throws IOException {
+        if (status.total() != 0x43303732) throw new IOException("设备未返回 2.7B V1 诊断数据");
+        int stage = status.sequence() & 255;
+        int run = status.sequence() >>> 8;
+        String message = switch (stage) {
+            case 1 -> "固件已启动，等待运行三色条";
+            case 7 -> "刷新流程已完成，请确认屏幕上有没有白、黑、红三条色带";
+            case 0xe1 -> "复位后 BUSY 持续低电平";
+            case 0xe2 -> "屏幕上电阶段 BUSY 时序异常，先查 CS、FPC 和 3.3 V";
+            case 0xe3 -> "刷新阶段 BUSY 时序异常";
+            case 0xe4 -> "关电阶段 BUSY 时序异常";
+            default -> "诊断阶段未结束或未知";
+        };
+        int samples = status.received() & 255;
+        int lowSamples = (status.received() >>> 8) & 255;
+        StringBuilder trace = new StringBuilder();
+        String[] labels = {"复位前", "发上电命令前", "写图前", "发刷新命令前", "发关电命令前", "结束"};
+        for (int i = 2; i <= 7; i++) {
+            if ((samples & (1 << i)) == 0) continue;
+            trace.append("\n").append(labels[i - 2]).append(" BUSY＝")
+                    .append((lowSamples & (1 << i)) != 0 ? "低" : "高");
+        }
+        return message + "\n运行 " + run + " · 阶段 0x" + Integer.toHexString(stage).toUpperCase(java.util.Locale.ROOT)
+                + " · 当前 BUSY＝" + ((status.received() & 0x10000) != 0 ? "低" : "高") + trace;
     }
 
     private static String describe(Frame.Status value) {

@@ -25,6 +25,7 @@ import java.util.function.Predicate;
 @SuppressLint("MissingPermission")
 final class FrameLink implements AutoCloseable {
     static final String NAME = "EPaper-PhotoFrame";
+    static final String DIAG_NAME = "EPaper-270C-Diag";
     private static final UUID SERVICE = uuid("0001"), RX = uuid("0002"), TX = uuid("0003");
     private static final UUID CCCD = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb");
     private static final int CONNECTED = 1, MTU = 2, DISCOVERED = 3, SUBSCRIBED = 4, WROTE = 5;
@@ -38,6 +39,10 @@ final class FrameLink implements AutoCloseable {
     private BluetoothGattCharacteristic rx;
 
     static BluetoothDevice scan(BluetoothAdapter adapter) throws Exception {
+        return scan(adapter, NAME, null, 12);
+    }
+
+    static BluetoothDevice scan(BluetoothAdapter adapter, String name, String address, int seconds) throws Exception {
         var scanner = adapter.getBluetoothLeScanner();
         if (scanner == null) throw new IOException("请先打开手机蓝牙");
         var matches = new LinkedBlockingQueue<ScanResult>();
@@ -46,16 +51,18 @@ final class FrameLink implements AutoCloseable {
             @Override public void onScanResult(int type, ScanResult result) { matches.offer(result); }
             @Override public void onScanFailed(int error) { failure.set(error); }
         };
-        scanner.startScan(List.of(new ScanFilter.Builder().setDeviceName(NAME).build()),
+        var filter = new ScanFilter.Builder().setDeviceName(name);
+        if (address != null) filter.setDeviceAddress(address);
+        scanner.startScan(List.of(filter.build()),
                 new ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build(),
                 callback);
         try {
-            for (int i = 0; i < 12; i++) {
+            for (int i = 0; i < seconds; i++) {
                 ScanResult match = matches.poll(1, TimeUnit.SECONDS);
                 if (match != null) return match.getDevice();
                 if (failure.get() != 0) throw new IOException("蓝牙扫描失败 (" + failure.get() + ")");
             }
-            throw new IOException("未找到相框，请确认相框已上电并断开 nRF Connect");
+            throw new IOException("未扫描到 " + name + "，请确认固件、供电和 nRF Connect 连接状态");
         } finally {
             scanner.stopScan(callback);
         }
