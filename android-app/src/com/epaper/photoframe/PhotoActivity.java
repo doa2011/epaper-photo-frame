@@ -60,7 +60,11 @@ public final class PhotoActivity extends Activity {
     private int page;
     private float zoom = 1f;
     private int rotation, progress;
-    private float cropX = .5f, cropY = .5f, downX, downY;
+    private static final float MAX_ZOOM = 8f;
+    private float cropX = .5f, cropY = .5f;
+    private float lastFocusX, lastFocusY, lastSpan;
+    private boolean movedCrop;
+    private Bitmap gesturePreview;
     private Runnable pendingPermissionAction;
     private String status = "尚未连接相框";
 
@@ -180,8 +184,7 @@ public final class PhotoActivity extends Activity {
             return;
         }
         add(body, button("算法 · " + photoAlgorithm().label, false, this::chooseAlgorithm), 8);
-        if (crop && !busy) image.setOnTouchListener((view, event) -> moveCrop(view, event));
-        add(body, text(crop ? "拖动预览调整裁剪位置" : "完整保留画面，空白区域填白", 13, MUTED, false), 14);
+        add(body, text(crop ? "单指拖动取景，双指捏合缩放" : "完整显示照片，空白区域填白", 13, MUTED, false), 12);
         LinearLayout edits = row();
         addWeighted(edits, button("旋转 90°", false, () -> {
             rotation = (rotation + 90) % 360;
@@ -194,23 +197,36 @@ public final class PhotoActivity extends Activity {
         }));
         add(body, edits, 8);
         if (crop) {
-            add(body, text("缩放裁剪", 14, INK, true), 0);
+            TextView scaleLabel = text(zoomLabel(), 14, INK, true);
+            add(body, scaleLabel, 0);
             SeekBar slider = new SeekBar(this);
             slider.setContentDescription("缩放裁剪");
-            slider.setMax(200);
+            slider.setMax(Math.round((MAX_ZOOM - 1f) * 100));
             slider.setProgress(Math.round((zoom - 1f) * 100));
             slider.setEnabled(!busy);
             slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+                private boolean tracking;
                 @Override public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
                     if (!fromUser) return;
-                    zoom = 1f + progress / 100f;
-                    updatePreview();
-                    image.setImageBitmap(preview);
+                    DiagnosticPanel panel = selectedPanel();
+                    transformCrop(1f + progress / 100f, panel.width() / 2f, panel.height() / 2f, 0, 0);
+                    scaleLabel.setText(zoomLabel());
+                    if (tracking) showGesturePreview(image);
+                    else finishCrop(image);
                 }
-                @Override public void onStartTrackingTouch(SeekBar bar) {}
-                @Override public void onStopTrackingTouch(SeekBar bar) {}
+                @Override public void onStartTrackingTouch(SeekBar bar) { tracking = true; }
+                @Override public void onStopTrackingTouch(SeekBar bar) {
+                    tracking = false;
+                    finishCrop(image);
+                }
             });
             add(body, slider, 8);
+            if (!busy) image.setOnTouchListener((view, event) -> moveCrop(image, slider, scaleLabel, event));
+            add(body, button("重置取景", false, () -> {
+                zoom = 1f;
+                cropX = cropY = .5f;
+                render();
+            }), 8);
         }
         add(body, button("换一张", false, this::pick), 10);
         add(body, button("发送到相框", true, () -> operate(0, imageData)), 16);
@@ -367,32 +383,85 @@ public final class PhotoActivity extends Activity {
         add(body, button("独立诊断固件 · 运行色条", false, () -> operate(4, null)), 10);
     }
 
-    private boolean moveCrop(View view, MotionEvent event) {
-        switch (event.getActionMasked()) {
-            case MotionEvent.ACTION_DOWN:
-                downX = event.getX();
-                downY = event.getY();
-                view.getParent().requestDisallowInterceptTouchEvent(true);
-                return true;
-            case MotionEvent.ACTION_UP:
-                DiagnosticPanel panel = selectedPanel();
-                float width = rotation % 180 == 0 ? source.getWidth() : source.getHeight();
-                float height = rotation % 180 == 0 ? source.getHeight() : source.getWidth();
-                float scale = Math.max(panel.width() / width, panel.height() / height) * zoom;
-                float excessX = width * scale - panel.width(), excessY = height * scale - panel.height();
-                if (excessX > 1) cropX = clamp(cropX - (event.getX() - downX) * panel.width()
-                        / (view.getWidth() * excessX));
-                if (excessY > 1) cropY = clamp(cropY - (event.getY() - downY) * panel.height()
-                        / (view.getHeight() * excessY));
-                view.performClick();
-                render();
-                return true;
-            default:
-                return true;
-        }
+    private String zoomLabel() {
+        return "缩放 · " + Math.round(zoom * 100f) + "%";
     }
 
-    private static float clamp(float value) { return Math.max(0f, Math.min(1f, value)); }
+    private boolean moveCrop(ImageView image, SeekBar slider, TextView label, MotionEvent event) {
+        int action = event.getActionMasked();
+        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+            image.getParent().requestDisallowInterceptTouchEvent(false);
+            if (movedCrop) finishCrop(image);
+            else if (action == MotionEvent.ACTION_UP) image.performClick();
+            return true;
+        }
+        if (action == MotionEvent.ACTION_DOWN) {
+            movedCrop = false;
+            image.getParent().requestDisallowInterceptTouchEvent(true);
+        }
+        int excluded = action == MotionEvent.ACTION_POINTER_UP ? event.getActionIndex() : -1;
+        int first = excluded == 0 ? 1 : 0;
+        int second = first + 1;
+        if (second == excluded) second++;
+        float x = event.getX(first), y = event.getY(first), span = 0f;
+        if (second < event.getPointerCount()) {
+            float otherX = event.getX(second), otherY = event.getY(second);
+            span = (float) Math.hypot(otherX - x, otherY - y);
+            x = (x + otherX) / 2f;
+            y = (y + otherY) / 2f;
+        }
+        if (action == MotionEvent.ACTION_MOVE && image.getWidth() > 0 && image.getHeight() > 0) {
+            DiagnosticPanel panel = selectedPanel();
+            float sx = panel.width() / (float) image.getWidth();
+            float sy = panel.height() / (float) image.getHeight();
+            float newZoom = span > 8f && lastSpan > 8f ? zoom * span / lastSpan : zoom;
+            transformCrop(newZoom, lastFocusX * sx, lastFocusY * sy, (x - lastFocusX) * sx, (y - lastFocusY) * sy);
+            showGesturePreview(image);
+            slider.setProgress(Math.round((zoom - 1f) * 100));
+            label.setText(zoomLabel());
+            movedCrop = true;
+        }
+        lastFocusX = x;
+        lastFocusY = y;
+        lastSpan = span;
+        return true;
+    }
+
+    private void transformCrop(float requestedZoom, float anchorX, float anchorY, float panX, float panY) {
+        DiagnosticPanel panel = selectedPanel();
+        float w = rotation % 180 == 0 ? source.getWidth() : source.getHeight();
+        float h = rotation % 180 == 0 ? source.getHeight() : source.getWidth();
+        float base = Math.max(panel.width() / w, panel.height() / h);
+        float adjusted = Math.max(1f, Math.min(MAX_ZOOM, requestedZoom));
+        cropX = cropPosition(panel.width() - w * base * zoom, panel.width() - w * base * adjusted,
+                cropX, adjusted / zoom, anchorX, panX);
+        cropY = cropPosition(panel.height() - h * base * zoom, panel.height() - h * base * adjusted,
+                cropY, adjusted / zoom, anchorY, panY);
+        zoom = adjusted;
+    }
+
+    private static float cropPosition(float oldTravel, float newTravel, float fraction,
+                                      float ratio, float anchor, float pan) {
+        if (newTravel >= -0.001f) return .5f;
+        float translated = anchor + (oldTravel * fraction - anchor) * ratio + pan;
+        return Math.max(0f, Math.min(1f, translated / newTravel));
+    }
+
+    private void showGesturePreview(ImageView image) {
+        DiagnosticPanel panel = selectedPanel();
+        if (gesturePreview == null || gesturePreview.getWidth() != panel.width()
+                || gesturePreview.getHeight() != panel.height()) {
+            gesturePreview = Bitmap.createBitmap(panel.width(), panel.height(), Bitmap.Config.ARGB_8888);
+        }
+        drawComposition(gesturePreview);
+        image.setImageBitmap(gesturePreview);
+        image.invalidate();
+    }
+
+    private void finishCrop(ImageView image) {
+        updatePreview();
+        image.setImageBitmap(preview);
+    }
 
     private void pick() {
         if (busy) return;
@@ -443,10 +512,9 @@ public final class PhotoActivity extends Activity {
         showPage();
     }
 
-    private void updatePreview() {
+    private void drawComposition(Bitmap target) {
         DiagnosticPanel panel = selectedPanel();
-        Bitmap result = Bitmap.createBitmap(panel.width(), panel.height(), Bitmap.Config.ARGB_8888);
-        Canvas canvas = new Canvas(result);
+        Canvas canvas = new Canvas(target);
         canvas.drawColor(Color.WHITE);
         float imageWidth = source.getWidth(), imageHeight = source.getHeight();
         float w = rotation % 180 == 0 ? imageWidth : imageHeight;
@@ -459,6 +527,12 @@ public final class PhotoActivity extends Activity {
         canvas.rotate(rotation);
         float dx = imageWidth * scale / 2, dy = imageHeight * scale / 2;
         canvas.drawBitmap(source, null, new RectF(-dx, -dy, dx, dy), new Paint(Paint.FILTER_BITMAP_FLAG));
+    }
+
+    private void updatePreview() {
+        DiagnosticPanel panel = selectedPanel();
+        Bitmap result = Bitmap.createBitmap(panel.width(), panel.height(), Bitmap.Config.ARGB_8888);
+        drawComposition(result);
         int[] pixels = new int[panel.width() * panel.height()];
         result.getPixels(pixels, 0, panel.width(), 0, 0, panel.width(), panel.height());
         imageData = Frame.quantize(pixels, panel.tri(), photoAlgorithm());
