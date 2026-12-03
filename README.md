@@ -11,7 +11,7 @@
 - Python 图像转换、通用三/四色编码、照片目录、HTTP 预览、基础 WebUI、Docker 已有原型。
 - 上一基准提交 729c351 的 Python 3.11/3.12 各 28 项测试及 Docker smoke 均通过：[Python CI](https://github.com/doa2011/epaper-photo-frame/actions/runs/46103850019)、[Docker CI](https://github.com/doa2011/epaper-photo-frame/actions/runs/46103850122)。
 - 新增配置规划器、12 个测试方法和参数化配置 CI。新提交的 CI 结果以 [Actions](https://github.com/doa2011/epaper-photo-frame/actions) 为准。
-- 尚无可刷写固件、实机认证、手机 App 或正式 HA 集成。配置产物是 JSON，不是固件。
+- 本分支已有 SuperMini V0.5 实验性 UF2 / BLE DFU 固件，交叉编译与主机协议测试通过；实机、正式 HA 集成及本分支手机 App 尚未验收。配置规划器产物仍是 JSON，不是固件。
 
 上一轮 6538193 的 [Python CI](https://github.com/doa2011/epaper-photo-frame/actions/runs/46127946524) 两个版本各 40 项通过，[配置 CI](https://github.com/doa2011/epaper-photo-frame/actions/runs/46127946451) 12 项通过，[Docker CI](https://github.com/doa2011/epaper-photo-frame/actions/runs/46127946478) 通过（已查 jobs 日志）。本轮新增首个无源候选配置及回归测试，结果待 Actions。
 
@@ -55,7 +55,7 @@ python -m unittest discover -s tests -v
 python firmware_config.py --config config.json --output manifest.json
 ```
 
-配置器拒绝当前能力模型中不兼容的选择，例如 BLE-only 主控选择 Wi-Fi、无源 NFC 选择定时轮播、未选 Wi-Fi 却选 MQTT。即使校验通过，buildable 仍为 false：尚需真实板卡资源、GPIO、电气兼容和可复现工具链验证。固件烧录地址及备份恢复流程待具体目标实现后提供，不应使用配置清单刷机。
+配置器拒绝当前能力模型中不兼容的选择，例如 BLE-only 主控选择 Wi-Fi、无源 NFC 选择定时轮播、未选 Wi-Fi 却选 MQTT。配置规划器的 buildable=false 仅描述通用配置组合尚未接入真实构建，不否定下方独立 V0.5 固件工作流。不要使用配置清单刷机；具体刷写地址及限制见对应固件说明。
 
 Actions 的 Firmware configuration plan 工作流在工作流进入默认分支且支持手动触发后可选择预设或自定义 JSON。现有研发分支 push/PR 自动校验，生成 manifest.json 和 SHA256SUMS，均非固件。暂不需要合并主线。
 
@@ -113,3 +113,16 @@ V0.4 首轮 CI 中 DFU ZIP 结构测试误判了 Adafruit nrfutil 的文件命�
 新增 firmware/nrf52840/supermini_ble_v0_5，基于 Nordic nRF5 SDK 17.1.0 BLE NUS 示例架构，面向 XIAO nRF52840 Sense + 原机 S140 7.3.0 + GDEM0397F81 800×480 四色屏。广播名 EPaper-PhotoFrame，nRF Connect 可扫描，NUS RX/TX UUID 和 96 KB 图像协议见 V0.5 使用说明。
 
 本次提交包括 BLE peripheral/NUS、96,000-byte 2bpp 帧接收、分片序号与每 8 包状态通知、CRC32 主循环校验、断连/坏帧不刷新、屏幕刷新后恢复广播、DFU 请求、四色条测试、PC Bleak 上传脚本和 CI。构建结果与实机状态须以 Actions 和后续验收为准；S140 7.3.0 运行兼容性、MTU/吞吐、GPIO 和屏幕刷新仍需实机测试。当前无 BLE 配对/加密，不作为量产固件。
+
+### V0.5 构建证据与当前能力矩阵
+
+基准 `4b55ea9`：[固件与主机协议 CI](https://github.com/doa2011/epaper-photo-frame/actions/runs/46934067128) 两个 jobs 均成功；[固件包](https://github.com/doa2011/epaper-photo-frame/actions/runs/46934067128/artifacts/15635888526) 与 [主机测试证据](https://github.com/doa2011/epaper-photo-frame/actions/runs/46934067128/artifacts/15636203152) 已核实存在，未过期。
+
+| 板卡 / 屏幕 | 通信 / 供电 | 证据 |
+|---|---|---|
+| XIAO nRF52840 Sense / GDEM0397F81 | BLE / 外供电测试目标 | 编译、主机协议测试通过；实机待验 |
+| nRF52840 DK / GDEM0397F81、GDEY116F51、GDEM0213B74 | SPI 诊断 / 外供电 | 历史诊断编译通过；实机待验 |
+| TN2115S2 / GDEM0397F81 | NFC / 无源 | 候选 |
+| 其他组合 | 按配置规划器 | 候选，不承诺可编译 |
+
+独立 Android 研发分支为 [feature/android-photo-app](https://github.com/doa2011/epaper-photo-frame/tree/feature/android-photo-app)，不代表本分支已集成或实机通过。
