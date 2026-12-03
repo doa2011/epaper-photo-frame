@@ -3,9 +3,12 @@ package com.epaper.photoframe;
 import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothManager;
 import android.content.Intent;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
@@ -243,10 +246,43 @@ public final class PhotoActivity extends Activity {
         }
     }
 
+    private static final String WIRING = """
+            九针驱动板 → XIAO nRF52840 Sense（V0.5）
+            GND → 共地
+            3V3 → 稳压 3.3 V
+            SCK → D8
+            SDA → D10（SPI MOSI）
+            RST → D1
+            DC → D9
+            CS1 → D7（确认 CS1 通到 FPC 的 CSB）
+            BUSY → D0
+            CS2 → 预留；确认本屏未使用后留空
+
+            断电插拔排线。核对驱动板正面的 FPC 接触面和 Pin 1。驱动板独立供电时与 XIAO 共地，供电输出不要并接。
+
+            自检：先查询相框状态，再刷新四色条。等待屏幕刷新并恢复广播后，重新查询状态。
+            串口：XIAO D6 → 3.3 V USB 转串口 RX，共地，9600 8N1。EPD stage 0x07 表示流程结束；0xE1–0xE4 表示 BUSY 超时。
+            """;
+
+    private void showWiring() {
+        new AlertDialog.Builder(this)
+                .setTitle("GDEM0397F81 接线与自检")
+                .setMessage(WIRING)
+                .setPositiveButton("关闭", null)
+                .setNeutralButton("复制接线", (dialog, which) -> copyText("相框接线", WIRING))
+                .show();
+    }
+
+    private void copyText(String label, String value) {
+        getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText(label, value));
+    }
+
     private void showFrame(LinearLayout body) {
         add(body, button("查询相框状态", true, () -> operate(1, null)), 10);
         add(body, button("刷新四色条", false, () -> operate(2, null)), 16);
         add(body, text("测试四色条会替换屏幕当前画面。", 13, MUTED, false), 16);
+        add(body, button("接线与自检", false, this::showWiring), 10);
+        add(body, button("复制当前状态", false, () -> copyText("相框状态", status)), 16);
     }
 
     private boolean moveCrop(View view, MotionEvent event) {
@@ -377,7 +413,7 @@ public final class PhotoActivity extends Activity {
                         post(() -> setStatus(describe(answer), 0));
                     } else {
                         link.colorBars();
-                        post(() -> setStatus("相框已接受四色条命令，请查看屏幕", 0));
+                        post(() -> setStatus("四色条命令已受理。待相框恢复广播后，可再次查询刷新状态", 0));
                     }
                 } catch (Exception error) {
                     post(() -> setStatus(error.getMessage() == null ? "蓝牙操作失败" : error.getMessage(), 0));
@@ -389,7 +425,7 @@ public final class PhotoActivity extends Activity {
     }
 
     private static String describe(Frame.Status value) {
-        if (value.result() == 7) return "屏幕刷新失败，请检查接线或串口 BUSY 日志";
+        if (value.result() == 7) return "屏幕刷新失败（错误 7）。请打开「接线与自检」，核对 CS、BUSY 和供电，再查看 UART 阶段码。";
         if (value.result() != 0) return "相框返回错误 " + value.result();
         return switch (value.state()) {
             case 0 -> "相框空闲，可以发送照片";
