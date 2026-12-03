@@ -20,7 +20,19 @@ jobs:
           distribution: temurin
           java-version: '17'
       - name: Install Android SDK components
-        run: sdkmanager "platforms;android-35" "build-tools;35.0.1"
+        run: |
+          sdk="$RUNNER_TEMP/epaper-android-sdk"
+          mkdir -p "$sdk"
+          cd "$sdk"
+          curl -fsSL --retry 3 https://dl.google.com/android/repository/platform-35_r02.zip -o platform.zip
+          curl -fsSL --retry 3 https://dl.google.com/android/repository/build-tools_r35.0.1_linux.zip -o build.zip
+          sha256sum -c <<'CHECKSUMS'
+          0988cacad01b38a18a47bac14a0695f246bc76c1b06c0eeb8eb0dc825ab0c8e0  platform.zip
+          5993499f3229a021b89f87088c57242aeefaa62316bf3d69da7de40bfd5350f1  build.zip
+          CHECKSUMS
+          unzip -q platform.zip
+          unzip -q build.zip
+          printf 'ANDROID_PLATFORM_JAR=%s/android-35/android.jar\nANDROID_BUILD_TOOLS=%s/android-15\n' "$sdk" "$sdk" >> "$GITHUB_ENV"
       - name: Test, build and verify signed APK
         run: bash android-app/build.sh
       - uses: actions/upload-artifact@v4
